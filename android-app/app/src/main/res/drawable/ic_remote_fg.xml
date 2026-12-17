@@ -1,0 +1,38 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- PC monitor frame -->
+    <path
+        android:fillColor="#131B2E"
+        android:strokeColor="#3B82F6"
+        android:strokeWidth="3.2"
+        android:pathData="M24,29h44a4,4 0 0,1 4,4v28a4,4 0 0,1 -4,4h-44a4,4 0 0,1 -4,-4v-28a4,4 0 0,1 4,-4z" />
+    <!-- Monitor stand -->
+    <path
+        android:strokeColor="#3B82F6"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:pathData="M46,66v9M36,75h18" />
+    <!-- White cursor arrow inside screen -->
+    <path
+        android:fillColor="#F1F5F9"
+        android:pathData="M31,37v17l5,-4.5l4.2,6.2l3,-2l-4.2,-6.2l6,-0.7z" />
+    <!-- Wireless arc -->
+    <path
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M51,37a10,10 0 0,1 11,7" />
+    <!-- Overlapping phone / touchpad badge -->
+    <path
+        android:fillColor="#1E293B"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="3"
+        android:pathData="M62,48h19a4,4 0 0,1 4,4v29a4,4 0 0,1 -4,4h-19a4,4 0 0,1 -4,-4v-29a4,4 0 0,1 4,-4z" />
+    <!-- Green active indicator dot -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M71.5,62.5a4,4 0 1,0 0,8a4,4 0 1,0 0,-8z" />
+</vector>

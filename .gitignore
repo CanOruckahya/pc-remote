@@ -1,0 +1,21 @@
+# Build outputs
+pc-app/bin/
+pc-app/obj/
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/local.properties
+dist/
+
+# Legacy prototype files
+__pycache__/
+server.py
+win_input.py
+start.bat
+static/
+
+# IDE / OS
+.vscode/
+.idea/
+*.user
+Thumbs.db

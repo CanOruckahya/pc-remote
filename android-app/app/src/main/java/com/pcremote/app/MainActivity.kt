@@ -1,0 +1,925 @@
+package com.pcremote.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.inputmethod.InputMethodManager
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.Socket
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.SocketFactory
+import kotlin.concurrent.thread
+
+class MainActivity : AppCompatActivity() {
+
+    private data class AudioDevice(val id: String, val name: String, val active: Boolean)
+
+    private class NoDelaySocketFactory : SocketFactory() {
+        private val delegate = getDefault()
+        private fun configure(s: Socket): Socket = s.apply { tcpNoDelay = true }
+        override fun createSocket(): Socket = configure(delegate.createSocket())
+        override fun createSocket(host: String, port: Int): Socket = configure(delegate.createSocket(host, port))
+        override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+            configure(delegate.createSocket(host, port, localHost, localPort))
+        override fun createSocket(host: InetAddress, port: Int): Socket = configure(delegate.createSocket(host, port))
+        override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+            configure(delegate.createSocket(address, port, localAddress, localPort))
+    }
+
+    private val client = OkHttpClient.Builder()
+        .socketFactory(NoDelaySocketFactory())
+        .pingInterval(15, TimeUnit.SECONDS)
+        .build()
+
+    private var webSocket: WebSocket? = null
+    private var isConnected = false
+    private var currentHost: String? = null
+    private var currentPort: Int = 8765
+    private var savedPin: String? = null
+
+    private val pendingMoveX = AtomicInteger(0)
+    private val pendingMoveY = AtomicInteger(0)
+    private val pendingScrollX = AtomicInteger(0)
+    private val pendingScrollY = AtomicInteger(0)
+    private val senderLock = Object()
+    @Volatile private var senderRunning = true
+
+    @Volatile private var udpReady = false
+    @Volatile private var udpToken: Long = 0L
+    @Volatile private var udpPort: Int = 8766
+    @Volatile private var udpAddress: InetAddress? = null
+    private var udpSocket: DatagramSocket? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private lateinit var statusDot: View
+    private lateinit var tvStatus: TextView
+    private lateinit var touchpadView: TouchpadView
+    private lateinit var etKeyboard: EditText
+
+    private lateinit var viewTouchpad: View
+    private lateinit var viewKeyboard: View
+    private lateinit var viewMedia: View
+    private lateinit var viewSettings: View
+    private lateinit var tabTouchpad: Button
+    private lateinit var tabKeyboard: Button
+    private lateinit var tabMedia: Button
+    private lateinit var tabSettings: Button
+
+    private lateinit var seekVolume: SeekBar
+    private lateinit var tvVolume: TextView
+    private lateinit var btnVolIcon: TextView
+    private lateinit var btnMediaAudioOutput: Button
+    private lateinit var audioDeviceContainer: LinearLayout
+    private lateinit var btnAutostart: Button
+
+    private var pcAutostartEnabled = false
+    private var audioDevices: List<AudioDevice> = emptyList()
+    @Volatile private var isUserDraggingVolume = false
+    private var lastVolSentMs = 0L
+    private var isMuted = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        statusDot = findViewById(R.id.statusDot)
+        tvStatus = findViewById(R.id.tvStatus)
+        touchpadView = findViewById(R.id.touchpadView)
+        etKeyboard = findViewById(R.id.etKeyboard)
+
+        viewTouchpad = findViewById(R.id.viewTouchpad)
+        viewKeyboard = findViewById(R.id.viewKeyboard)
+        viewMedia = findViewById(R.id.viewMedia)
+        viewSettings = findViewById(R.id.viewSettings)
+        tabTouchpad = findViewById(R.id.tabTouchpad)
+        tabKeyboard = findViewById(R.id.tabKeyboard)
+        tabMedia = findViewById(R.id.tabMedia)
+        tabSettings = findViewById(R.id.tabSettings)
+
+        seekVolume = findViewById(R.id.seekVolume)
+        tvVolume = findViewById(R.id.tvVolume)
+        btnVolIcon = findViewById(R.id.btnVolIcon)
+        btnMediaAudioOutput = findViewById(R.id.btnMediaAudioOutput)
+        audioDeviceContainer = findViewById(R.id.audioDeviceContainer)
+        btnAutostart = findViewById(R.id.btnAutostart)
+
+        val prefs = getSharedPreferences("pc_remote", Context.MODE_PRIVATE)
+        currentHost = prefs.getString("host", null)
+        currentPort = prefs.getInt("port", 8765)
+        savedPin = prefs.getString("pin", null)
+        val savedSens = prefs.getFloat("sens", 1.6f)
+
+        setupTabs()
+        setupTouchpad(savedSens)
+        setupVolumeBar()
+        setupKeyboard()
+        setupMedia()
+        setupSettings(savedSens, prefs)
+        startInputSender()
+
+        findViewById<View>(R.id.btnConnectBar).setOnClickListener { showConnectDialog() }
+
+        if (!currentHost.isNullOrEmpty()) {
+            connect(currentHost!!, currentPort)
+        } else {
+            discoverAndAutoConnect()
+        }
+    }
+
+    private fun setupTabs() {
+        fun selectTab(which: Int) {
+            viewTouchpad.visibility = if (which == 0) View.VISIBLE else View.GONE
+            viewKeyboard.visibility = if (which == 1) View.VISIBLE else View.GONE
+            viewMedia.visibility = if (which == 2) View.VISIBLE else View.GONE
+            viewSettings.visibility = if (which == 3) View.VISIBLE else View.GONE
+
+            val tabs = listOf(tabTouchpad, tabKeyboard, tabMedia, tabSettings)
+            tabs.forEachIndexed { i, btn ->
+                if (i == which) {
+                    btn.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
+                    btn.setTextColor(Color.WHITE)
+                } else {
+                    btn.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#141822"))
+                    btn.setTextColor(Color.parseColor("#94A3B8"))
+                }
+            }
+            if (which == 1) {
+                etKeyboard.requestFocus()
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(etKeyboard, InputMethodManager.SHOW_IMPLICIT)
+            } else if ((which == 2 || which == 3) && isConnected) {
+                sendJson(JSONObject().put("type", "get_audio"))
+                if (which == 3) {
+                    sendJson(JSONObject().put("type", "get_pc_settings"))
+                }
+            }
+        }
+
+        tabTouchpad.setOnClickListener { selectTab(0) }
+        tabKeyboard.setOnClickListener { selectTab(1) }
+        tabMedia.setOnClickListener { selectTab(2) }
+        tabSettings.setOnClickListener { selectTab(3) }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupTouchpad(initialSens: Float) {
+        touchpadView.sensitivity = initialSens
+        touchpadView.onMove = { dx, dy -> enqueueMove(dx, dy) }
+        touchpadView.onScroll = { dx, dy -> enqueueScroll(dx, dy) }
+        touchpadView.onMouseButton = { btn, act ->
+            sendJson(JSONObject().put("type", "mouse").put("button", btn).put("action", act))
+        }
+
+        fun bindMouseBtn(id: Int, button: String) {
+            findViewById<Button>(id).setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.isPressed = true
+                        sendJson(JSONObject().put("type", "mouse").put("button", button).put("action", "down"))
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.isPressed = false
+                        sendJson(JSONObject().put("type", "mouse").put("button", button).put("action", "up"))
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        bindMouseBtn(R.id.btnLeftClick, "left")
+        bindMouseBtn(R.id.btnMiddleClick, "middle")
+        bindMouseBtn(R.id.btnRightClick, "right")
+    }
+
+    private fun setupVolumeBar() {
+        btnVolIcon.setOnClickListener {
+            sendJson(JSONObject().put("type", "toggle_mute"))
+        }
+
+        seekVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                tvVolume.text = "$progress%"
+                val now = System.currentTimeMillis()
+                if (now - lastVolSentMs >= 30L) {
+                    lastVolSentMs = now
+                    sendJson(JSONObject().put("type", "set_volume").put("level", progress))
+                }
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar?) {
+                isUserDraggingVolume = true
+            }
+
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                isUserDraggingVolume = false
+                if (sb != null) {
+                    tvVolume.text = "${sb.progress}%"
+                    sendJson(JSONObject().put("type", "set_volume").put("level", sb.progress))
+                }
+            }
+        })
+    }
+
+    private fun setupSettings(initialSens: Float, prefs: android.content.SharedPreferences) {
+        val seekSens = findViewById<SeekBar>(R.id.seekSens)
+        val tvSens = findViewById<TextView>(R.id.tvSens)
+        seekSens.progress = ((initialSens - 0.5f) * 10f).toInt().coerceIn(0, 30)
+        tvSens.text = String.format("%.1fx", initialSens)
+
+        seekSens.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val sens = 0.5f + progress * 0.1f
+                touchpadView.sensitivity = sens
+                tvSens.text = String.format("%.1fx", sens)
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                prefs.edit().putFloat("sens", touchpadView.sensitivity).apply()
+            }
+        })
+
+        findViewById<Button>(R.id.btnRefreshAudio).setOnClickListener {
+            sendJson(JSONObject().put("type", "get_audio"))
+        }
+
+        findViewById<Button>(R.id.btnSettingsConnect).setOnClickListener {
+            showConnectDialog()
+        }
+
+        btnAutostart.setOnClickListener {
+            sendJson(JSONObject().put("type", "set_autostart").put("enabled", !pcAutostartEnabled))
+        }
+
+        btnMediaAudioOutput.setOnClickListener {
+            showAudioOutputDialog()
+        }
+    }
+
+    private fun updateAutostartUi(enabled: Boolean) {
+        pcAutostartEnabled = enabled
+        if (enabled) {
+            btnAutostart.text = "✓ PC Acilinca Baslat: Acik"
+            btnAutostart.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
+        } else {
+            btnAutostart.text = "PC Acilinca Baslat: Kapali"
+            btnAutostart.backgroundTintList = null
+        }
+    }
+
+    private fun showAudioOutputDialog() {
+        if (audioDevices.isEmpty()) {
+            sendJson(JSONObject().put("type", "get_audio"))
+            AlertDialog.Builder(this)
+                .setTitle("Ses Cikisi")
+                .setMessage("Ses cihazlari henuz yuklenmedi. PC bagliysa tekrar deneyin.")
+                .setPositiveButton("Tamam", null)
+                .show()
+            return
+        }
+
+        val labels = audioDevices.map { if (it.active) "✓ ${it.name}" else it.name }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Ses Cikisi Sec")
+            .setItems(labels) { _, which ->
+                val dev = audioDevices[which]
+                sendJson(JSONObject().put("type", "set_audio_device").put("id", dev.id))
+            }
+            .setNeutralButton("Yenile") { _, _ ->
+                sendJson(JSONObject().put("type", "get_audio"))
+            }
+            .setNegativeButton("Iptal", null)
+            .show()
+    }
+
+    private fun handleAudioState(msg: JSONObject) {
+        val vol = msg.optInt("volume", 50).coerceIn(0, 100)
+        val muted = msg.optBoolean("muted", false)
+        val arr = msg.optJSONArray("devices")
+        val list = mutableListOf<AudioDevice>()
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                list.add(
+                    AudioDevice(
+                        id = item.optString("id"),
+                        name = item.optString("name"),
+                        active = item.optBoolean("active")
+                    )
+                )
+            }
+        }
+
+        runOnUiThread {
+            isMuted = muted
+            btnVolIcon.text = if (muted || vol == 0) "🔇" else if (vol < 50) "🔉" else "🔊"
+            if (!isUserDraggingVolume) {
+                seekVolume.progress = vol
+                tvVolume.text = "$vol%"
+            }
+
+            audioDevices = list
+            val activeDev = list.firstOrNull { it.active }
+            btnMediaAudioOutput.text = "🔊 ${activeDev?.name ?: "Ses Cikisi Bulunamadi"}"
+
+            audioDeviceContainer.removeAllViews()
+            if (list.isEmpty()) {
+                val emptyTv = TextView(this).apply {
+                    text = "Ses cihazi bulunamadi (PC bagli degil)"
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 13f
+                }
+                audioDeviceContainer.addView(emptyTv)
+            } else {
+                val density = resources.displayMetrics.density
+                list.forEachIndexed { idx, dev ->
+                    val btn = Button(this).apply {
+                        text = if (dev.active) "✓ ${dev.name}" else dev.name
+                        isAllCaps = false
+                        textSize = 13f
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                        setTextColor(Color.WHITE)
+                        setBackgroundResource(R.drawable.btn_bg)
+                        if (dev.active) {
+                            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
+                        }
+                        val lp = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            (44 * density).toInt()
+                        )
+                        if (idx > 0) lp.topMargin = (8 * density).toInt()
+                        layoutParams = lp
+                        setOnClickListener {
+                            sendJson(JSONObject().put("type", "set_audio_device").put("id", dev.id))
+                        }
+                    }
+                    audioDeviceContainer.addView(btn)
+                }
+            }
+        }
+    }
+
+    private fun setupKeyboard() {
+        var prevText = ""
+        etKeyboard.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val curr = s?.toString() ?: ""
+                var common = 0
+                val minLen = minOf(prevText.length, curr.length)
+                while (common < minLen && prevText[common] == curr[common]) common++
+
+                val deleted = prevText.length - common
+                val added = curr.substring(common)
+                repeat(deleted) { sendKey("backspace") }
+                if (added.isNotEmpty()) {
+                    sendJson(JSONObject().put("type", "text").put("text", added))
+                }
+                prevText = curr
+                if (curr.length > 60) {
+                    prevText = ""
+                    s?.clear()
+                }
+            }
+        })
+
+        etKeyboard.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (keyCode == KeyEvent.KEYCODE_DEL && etKeyboard.text.isEmpty()) {
+                    sendKey("backspace")
+                    return@setOnKeyListener true
+                }
+                if (keyCode == KeyEvent.KEYCODE_ENTER) {
+                    sendKey("enter")
+                    prevText = ""
+                    etKeyboard.text.clear()
+                    return@setOnKeyListener true
+                }
+            }
+            false
+        }
+
+        findViewById<Button>(R.id.keyEsc).setOnClickListener { sendKey("esc") }
+        findViewById<Button>(R.id.keyTab).setOnClickListener { sendKey("tab") }
+        findViewById<Button>(R.id.keyBksp).setOnClickListener { sendKey("backspace") }
+        findViewById<Button>(R.id.keyEnter).setOnClickListener { sendKey("enter") }
+        findViewById<Button>(R.id.keyWin).setOnClickListener { sendKey("win") }
+        findViewById<Button>(R.id.keyAltTab).setOnClickListener { sendKey("tab", listOf("alt")) }
+        findViewById<Button>(R.id.keyDel).setOnClickListener { sendKey("delete") }
+        findViewById<Button>(R.id.keyF11).setOnClickListener { sendKey("f11") }
+        findViewById<Button>(R.id.keyCtrlC).setOnClickListener { sendKey("c", listOf("ctrl")) }
+        findViewById<Button>(R.id.keyCtrlV).setOnClickListener { sendKey("v", listOf("ctrl")) }
+        findViewById<Button>(R.id.keyCtrlZ).setOnClickListener { sendKey("z", listOf("ctrl")) }
+        findViewById<Button>(R.id.keyCtrlA).setOnClickListener { sendKey("a", listOf("ctrl")) }
+        findViewById<Button>(R.id.keyUp).setOnClickListener { sendKey("up") }
+        findViewById<Button>(R.id.keyDown).setOnClickListener { sendKey("down") }
+        findViewById<Button>(R.id.keyLeft).setOnClickListener { sendKey("left") }
+        findViewById<Button>(R.id.keyRight).setOnClickListener { sendKey("right") }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupMedia() {
+        fun bindMedia(id: Int, action: String) {
+            findViewById<Button>(id).setOnClickListener {
+                sendJson(JSONObject().put("type", "media").put("action", action))
+            }
+        }
+        fun bindMediaHold(id: Int, action: String) {
+            var repeating = false
+            val runnable = object : Runnable {
+                override fun run() {
+                    if (repeating) {
+                        sendJson(JSONObject().put("type", "media").put("action", action))
+                        mainHandler.postDelayed(this, 90)
+                    }
+                }
+            }
+            findViewById<Button>(id).setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        v.isPressed = true
+                        repeating = true
+                        sendJson(JSONObject().put("type", "media").put("action", action))
+                        mainHandler.postDelayed(runnable, 320)
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        v.isPressed = false
+                        repeating = false
+                        mainHandler.removeCallbacks(runnable)
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+
+        bindMedia(R.id.miniPrev, "media_prev")
+        bindMedia(R.id.miniPlay, "media_play_pause")
+        bindMedia(R.id.miniNext, "media_next")
+        bindMedia(R.id.miniMute, "vol_mute")
+        bindMediaHold(R.id.miniVolDown, "vol_down")
+        bindMediaHold(R.id.miniVolUp, "vol_up")
+
+        bindMedia(R.id.mediaPrev, "media_prev")
+        bindMedia(R.id.mediaPlay, "media_play_pause")
+        bindMedia(R.id.mediaNext, "media_next")
+        bindMedia(R.id.mediaMute, "vol_mute")
+        bindMediaHold(R.id.mediaVolDown, "vol_down")
+        bindMediaHold(R.id.mediaVolUp, "vol_up")
+
+        findViewById<Button>(R.id.mediaSpace).setOnClickListener { sendKey("space") }
+        findViewById<Button>(R.id.mediaFullscreen).setOnClickListener { sendKey("f") }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (isConnected) {
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                sendJson(JSONObject().put("type", "media").put("action", "vol_up"))
+                return true
+            }
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                sendJson(JSONObject().put("type", "media").put("action", "vol_down"))
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun enqueueMove(dx: Int, dy: Int) {
+        pendingMoveX.addAndGet(dx)
+        pendingMoveY.addAndGet(dy)
+        synchronized(senderLock) { senderLock.notify() }
+    }
+
+    private fun enqueueScroll(dx: Int, dy: Int) {
+        pendingScrollX.addAndGet(dx)
+        pendingScrollY.addAndGet(dy)
+        synchronized(senderLock) { senderLock.notify() }
+    }
+
+    private fun startInputSender() {
+        senderRunning = true
+        thread(name = "InputSender", isDaemon = true) {
+            val udpBuf = ByteArray(10)
+            udpBuf[0] = 0xFE.toByte()
+            val udpPkt = DatagramPacket(udpBuf, 10)
+            try {
+                udpSocket = DatagramSocket()
+            } catch (_: Exception) {}
+
+            fun sendBinaryMotion(op: Byte, rawDx: Int, rawDy: Int) {
+                val dx = rawDx.coerceIn(-32767, 32767)
+                val dy = rawDy.coerceIn(-32767, 32767)
+                val addr = udpAddress
+                val sock = udpSocket
+                if (udpReady && addr != null && sock != null) {
+                    val tok = udpToken
+                    udpBuf[1] = (tok shr 24).toByte()
+                    udpBuf[2] = (tok shr 16).toByte()
+                    udpBuf[3] = (tok shr 8).toByte()
+                    udpBuf[4] = tok.toByte()
+                    udpBuf[5] = op
+                    udpBuf[6] = (dx shr 8).toByte()
+                    udpBuf[7] = dx.toByte()
+                    udpBuf[8] = (dy shr 8).toByte()
+                    udpBuf[9] = dy.toByte()
+                    try {
+                        udpPkt.address = addr
+                        udpPkt.port = udpPort
+                        sock.send(udpPkt)
+                    } catch (_: Exception) {}
+                } else {
+                    webSocket?.send(
+                        ByteString.of(
+                            op,
+                            (dx shr 8).toByte(),
+                            dx.toByte(),
+                            (dy shr 8).toByte(),
+                            dy.toByte()
+                        )
+                    )
+                }
+            }
+
+            while (senderRunning) {
+                synchronized(senderLock) {
+                    while (senderRunning &&
+                        pendingMoveX.get() == 0 &&
+                        pendingMoveY.get() == 0 &&
+                        pendingScrollX.get() == 0 &&
+                        pendingScrollY.get() == 0
+                    ) {
+                        try {
+                            senderLock.wait()
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                    }
+                }
+                if (!senderRunning) break
+
+                val mx = pendingMoveX.getAndSet(0)
+                val my = pendingMoveY.getAndSet(0)
+                val sx = pendingScrollX.getAndSet(0)
+                val sy = pendingScrollY.getAndSet(0)
+                var sent = false
+
+                if (mx != 0 || my != 0) {
+                    sendBinaryMotion(1.toByte(), mx, my)
+                    sent = true
+                }
+                if (sx != 0 || sy != 0) {
+                    sendBinaryMotion(2.toByte(), sx, sy)
+                    sent = true
+                }
+                if (sent && !udpReady) {
+                    try {
+                        Thread.sleep(4L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private fun probeUdp(host: String, port: Int, token: Long) {
+        thread(name = "UdpProbe", isDaemon = true) {
+            try {
+                val addr = InetAddress.getByName(host)
+                val ping = byteArrayOf(
+                    0xFE.toByte(),
+                    (token shr 24).toByte(),
+                    (token shr 16).toByte(),
+                    (token shr 8).toByte(),
+                    token.toByte(),
+                    0x00, 0x00, 0x00, 0x00, 0x00
+                )
+                DatagramSocket().use { sock ->
+                    sock.soTimeout = 400
+                    val pkt = DatagramPacket(ping, ping.size, addr, port)
+                    val recvBuf = ByteArray(16)
+                    val recvPkt = DatagramPacket(recvBuf, recvBuf.size)
+                    for (attempt in 0 until 2) {
+                        sock.send(pkt)
+                        try {
+                            sock.receive(recvPkt)
+                            if (recvPkt.length >= 6 &&
+                                recvBuf[0] == 0xFE.toByte() &&
+                                recvBuf[1] == ping[1] &&
+                                recvBuf[2] == ping[2] &&
+                                recvBuf[3] == ping[3] &&
+                                recvBuf[4] == ping[4] &&
+                                recvBuf[5] == 0x00.toByte()
+                            ) {
+                                if (udpToken == token && isConnected) {
+                                    udpAddress = addr
+                                    udpPort = port
+                                    udpReady = true
+                                    setStatus(true, "Bagli (Hizli UDP): $host")
+                                }
+                                return@thread
+                            }
+                        } catch (_: Exception) {
+                            if (attempt == 0) Thread.sleep(80L)
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun sendKey(key: String, mods: List<String>? = null) {
+        val obj = JSONObject().put("type", "key").put("key", key)
+        if (!mods.isNullOrEmpty()) {
+            obj.put("mods", JSONArray(mods))
+        }
+        sendJson(obj)
+    }
+
+    private fun sendJson(obj: JSONObject) {
+        webSocket?.send(obj.toString())
+    }
+
+    private fun setStatus(connected: Boolean, text: String) {
+        runOnUiThread {
+            isConnected = connected
+            statusDot.setBackgroundColor(
+                Color.parseColor(if (connected) "#22C55E" else "#EF4444")
+            )
+            tvStatus.text = text
+        }
+    }
+
+    private fun connect(host: String, port: Int) {
+        udpReady = false
+        webSocket?.close(1000, "reconnect")
+        currentHost = host
+        currentPort = port
+        setStatus(false, "Baglaniyor: $host...")
+
+        val req = Request.Builder().url("ws://$host:$port/ws").build()
+        webSocket = client.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                getSharedPreferences("pc_remote", Context.MODE_PRIVATE).edit()
+                    .putString("host", host).putInt("port", port).apply()
+                setStatus(true, "Bagli: $host")
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                try {
+                    val msg = JSONObject(text)
+                    when (msg.optString("type")) {
+                        "auth_required" -> {
+                            if (msg.optBoolean("required")) {
+                                if (!savedPin.isNullOrEmpty()) {
+                                    sendJson(JSONObject().put("type", "auth").put("pin", savedPin))
+                                } else {
+                                    runOnUiThread { showPinDialog(false) }
+                                }
+                            } else {
+                                val tok = msg.optLong("udpToken", 0L)
+                                val uPort = msg.optInt("udpPort", 8766)
+                                if (tok != 0L) {
+                                    udpToken = tok
+                                    udpPort = uPort
+                                    udpReady = false
+                                    probeUdp(host, uPort, tok)
+                                }
+                            }
+                        }
+                        "auth_ok" -> {
+                            val tok = msg.optLong("udpToken", 0L)
+                            val uPort = msg.optInt("udpPort", 8766)
+                            if (tok != 0L) {
+                                udpToken = tok
+                                udpPort = uPort
+                                udpReady = false
+                                probeUdp(host, uPort, tok)
+                            }
+                        }
+                        "auth_fail" -> {
+                            savedPin = null
+                            runOnUiThread { showPinDialog(true) }
+                        }
+                        "audio_state" -> {
+                            handleAudioState(msg)
+                        }
+                        "pc_settings" -> {
+                            val enabled = msg.optBoolean("autostart", false)
+                            runOnUiThread { updateAutostartUi(enabled) }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                udpReady = false
+                setStatus(false, "Baglanti koptu (Dokun)")
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                udpReady = false
+                setStatus(false, "Baglanamadi (Dokun)")
+            }
+        })
+    }
+
+    private fun showPinDialog(wrong: Boolean) {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = if (wrong) "Hatali PIN! Tekrar girin" else "PIN kodunu girin"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("PIN Gerekli")
+            .setView(input)
+            .setPositiveButton("Baglan") { _, _ ->
+                val pin = input.text.toString().trim()
+                savedPin = pin
+                getSharedPreferences("pc_remote", Context.MODE_PRIVATE).edit().putString("pin", pin).apply()
+                sendJson(JSONObject().put("type", "auth").put("pin", pin))
+            }
+            .setNegativeButton("Iptal", null)
+            .show()
+    }
+
+    private fun discoverDevices(onFound: (List<Triple<String, String, Int>>) -> Unit) {
+        thread {
+            val found = mutableListOf<Triple<String, String, Int>>()
+            try {
+                DatagramSocket().use { sock ->
+                    sock.broadcast = true
+                    sock.soTimeout = 900
+                    val data = "PC_REMOTE_DISCOVER".toByteArray()
+                    val pkt = DatagramPacket(data, data.size, InetAddress.getByName("255.255.255.255"), 8766)
+                    sock.send(pkt)
+
+                    val buf = ByteArray(1024)
+                    val deadline = System.currentTimeMillis() + 900
+                    while (System.currentTimeMillis() < deadline) {
+                        val resp = DatagramPacket(buf, buf.size)
+                        sock.receive(resp)
+                        val json = JSONObject(String(resp.data, 0, resp.length))
+                        val ip = resp.address.hostAddress ?: continue
+                        val name = json.optString("name", ip)
+                        val port = json.optInt("port", 8765)
+                        if (found.none { it.second == ip }) {
+                            found.add(Triple(name, ip, port))
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+            runOnUiThread { onFound(found) }
+        }
+    }
+
+    private fun discoverAndAutoConnect() {
+        setStatus(false, "PC araniyor...")
+        discoverDevices { devices ->
+            if (devices.size == 1) {
+                connect(devices[0].second, devices[0].third)
+            } else {
+                setStatus(false, "Bagli degil (Dokun)")
+                showConnectDialog(devices)
+            }
+        }
+    }
+
+    private fun showConnectDialog(initialDevices: List<Triple<String, String, Int>> = emptyList()) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 12)
+        }
+        val etIp = EditText(this).apply {
+            hint = "PC IP Adresi (orn. 192.168.1.42)"
+            setText(currentHost ?: "")
+        }
+        val listView = ListView(this)
+        val items = mutableListOf<String>()
+        val foundList = mutableListOf<Triple<String, String, Int>>()
+        val adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, items)
+        listView.adapter = adapter
+
+        fun updateList(devs: List<Triple<String, String, Int>>) {
+            foundList.clear()
+            foundList.addAll(devs)
+            items.clear()
+            if (devs.isEmpty()) {
+                items.add("Agda PC bulunamadi (manuel IP girin)")
+            } else {
+                devs.forEach { items.add("${it.first} (${it.second}:${it.third})") }
+            }
+            adapter.notifyDataSetChanged()
+        }
+
+        updateList(initialDevices)
+        layout.addView(etIp)
+        layout.addView(listView)
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("PC'ye Baglan")
+            .setView(layout)
+            .setPositiveButton("Baglan") { _, _ ->
+                val raw = etIp.text.toString().trim()
+                if (raw.isNotEmpty()) {
+                    val parts = raw.split(":")
+                    val host = parts[0]
+                    val port = parts.getOrNull(1)?.toIntOrNull() ?: 8765
+                    connect(host, port)
+                }
+            }
+            .setNeutralButton("Tara", null)
+            .setNegativeButton("Iptal", null)
+            .create()
+
+        listView.setOnItemClickListener { _, _, pos, _ ->
+            if (pos < foundList.size) {
+                val d = foundList[pos]
+                dialog.dismiss()
+                connect(d.second, d.third)
+            }
+        }
+
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            items.clear()
+            items.add("Taraniyor...")
+            adapter.notifyDataSetChanged()
+            discoverDevices { updateList(it) }
+        }
+        if (initialDevices.isEmpty()) {
+            discoverDevices { updateList(it) }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        try {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm.createWifiLock(mode, "PcRemote:LowLatency").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld == false) wifiLock?.acquire()
+        } catch (_: Exception) {}
+    }
+
+    override fun onPause() {
+        super.onPause()
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Exception) {}
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        senderRunning = false
+        udpReady = false
+        synchronized(senderLock) { senderLock.notifyAll() }
+        try { udpSocket?.close() } catch (_: Exception) {}
+        webSocket?.close(1000, "destroy")
+    }
+}

@@ -1,0 +1,626 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:orientation="vertical"
+    android:padding="10dp">
+
+    <!-- Top bar -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="8dp">
+
+        <LinearLayout
+            android:id="@+id/btnConnectBar"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="6dp">
+
+            <View
+                android:id="@+id/statusDot"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:background="@color/red" />
+
+            <TextView
+                android:id="@+id/tvStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Bagli degil (Dokun)"
+                android:textColor="@color/text"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/panel_bg"
+            android:orientation="horizontal"
+            android:padding="3dp">
+
+            <Button
+                android:id="@+id/tabTouchpad"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:backgroundTint="@color/accent"
+                android:minWidth="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="Touchpad"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/tabKeyboard"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:backgroundTint="@color/surface"
+                android:minWidth="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="Klavye"
+                android:textAllCaps="false"
+                android:textColor="@color/muted"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/tabMedia"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:backgroundTint="@color/surface"
+                android:minWidth="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="Medya"
+                android:textAllCaps="false"
+                android:textColor="@color/muted"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/tabSettings"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:backgroundTint="@color/surface"
+                android:minWidth="0dp"
+                android:paddingHorizontal="9dp"
+                android:text="⚙"
+                android:textAllCaps="false"
+                android:textColor="@color/muted"
+                android:textSize="14sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- TOUCHPAD VIEW -->
+    <LinearLayout
+        android:id="@+id/viewTouchpad"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:background="@drawable/panel_bg">
+
+            <com.pcremote.app.TouchpadView
+                android:id="@+id/touchpadView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:text="1 parmak: Imlec • Dokun: Sol Tik\nCift dokun &amp; surukle: Tasima\n2 parmak dokun: Sag Tik • Kaydir: Scroll"
+                android:textColor="#475569"
+                android:textSize="12sp" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnLeftClick"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="2"
+                android:background="@drawable/btn_bg"
+                android:text="Sol Tik"
+                android:textAllCaps="false"
+                android:textColor="@color/text" />
+
+            <Button
+                android:id="@+id/btnMiddleClick"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginHorizontal="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="Orta"
+                android:textAllCaps="false"
+                android:textColor="@color/text" />
+
+            <Button
+                android:id="@+id/btnRightClick"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="2"
+                android:background="@drawable/btn_bg"
+                android:text="Sag Tik"
+                android:textAllCaps="false"
+                android:textColor="@color/text" />
+        </LinearLayout>
+
+        <!-- Quick media strip -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/miniPrev"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="⏮"
+                android:textColor="@color/text" />
+
+            <Button
+                android:id="@+id/miniPlay"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="⏯"
+                android:textColor="@color/text" />
+
+            <Button
+                android:id="@+id/miniNext"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="⏭"
+                android:textColor="@color/text" />
+
+            <Button
+                android:id="@+id/miniVolDown"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="🔉"
+                android:textColor="@color/text" />
+
+            <Button
+                android:id="@+id/miniMute"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="🔇"
+                android:textColor="@color/text" />
+
+            <Button
+                android:id="@+id/miniVolUp"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="🔊"
+                android:textColor="@color/text" />
+        </LinearLayout>
+
+        <!-- Master Volume -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/panel_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="6dp">
+
+            <TextView
+                android:id="@+id/btnVolIcon"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingHorizontal="4dp"
+                android:paddingVertical="2dp"
+                android:text="🔊"
+                android:textSize="16sp" />
+
+            <SeekBar
+                android:id="@+id/seekVolume"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:max="100"
+                android:progress="50" />
+
+            <TextView
+                android:id="@+id/tvVolume"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:minWidth="36dp"
+                android:text="50%"
+                android:textColor="@color/muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- KEYBOARD VIEW -->
+    <LinearLayout
+        android:id="@+id/viewKeyboard"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <EditText
+            android:id="@+id/etKeyboard"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:background="@drawable/panel_bg"
+            android:hint="Buraya yazin (anlik PC'ye gider)..."
+            android:imeOptions="actionSend"
+            android:inputType="text"
+            android:paddingHorizontal="14dp"
+            android:textColor="@color/text"
+            android:textColorHint="@color/muted"
+            android:textSize="16sp" />
+
+        <GridLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:columnCount="4"
+            android:useDefaultMargins="true">
+
+            <Button android:id="@+id/keyEsc" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="Esc" android:textAllCaps="false" android:textColor="@color/text" />
+            <Button android:id="@+id/keyTab" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="Tab" android:textAllCaps="false" android:textColor="@color/text" />
+            <Button android:id="@+id/keyBksp" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="Sil" android:textAllCaps="false" android:textColor="@color/text" />
+            <Button android:id="@+id/keyEnter" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="Enter" android:textAllCaps="false" android:textColor="@color/text" />
+
+            <Button android:id="@+id/keyWin" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="Win" android:textAllCaps="false" android:textColor="@color/text" />
+            <Button android:id="@+id/keyAltTab" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="Alt+Tab" android:textAllCaps="false" android:textColor="@color/text" />
+            <Button android:id="@+id/keyDel" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="Del" android:textAllCaps="false" android:textColor="@color/text" />
+            <Button android:id="@+id/keyF11" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="F11" android:textAllCaps="false" android:textColor="@color/text" />
+
+            <Button android:id="@+id/keyCtrlC" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="Ctrl+C" android:textAllCaps="false" android:textColor="@color/text" />
+            <Button android:id="@+id/keyCtrlV" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="Ctrl+V" android:textAllCaps="false" android:textColor="@color/text" />
+            <Button android:id="@+id/keyCtrlZ" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="Ctrl+Z" android:textAllCaps="false" android:textColor="@color/text" />
+            <Button android:id="@+id/keyCtrlA" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="Ctrl+A" android:textAllCaps="false" android:textColor="@color/text" />
+        </GridLayout>
+
+        <GridLayout
+            android:layout_width="240dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="12dp"
+            android:columnCount="3"
+            android:useDefaultMargins="true">
+
+            <Space android:layout_width="0dp" android:layout_columnWeight="1" />
+            <Button android:id="@+id/keyUp" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="▲" android:textColor="@color/text" />
+            <Space android:layout_width="0dp" android:layout_columnWeight="1" />
+
+            <Button android:id="@+id/keyLeft" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="◀" android:textColor="@color/text" />
+            <Button android:id="@+id/keyDown" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="▼" android:textColor="@color/text" />
+            <Button android:id="@+id/keyRight" android:layout_width="0dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:text="▶" android:textColor="@color/text" />
+        </GridLayout>
+    </LinearLayout>
+
+    <!-- MEDIA VIEW -->
+    <LinearLayout
+        android:id="@+id/viewMedia"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btnMediaAudioOutput"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginBottom="14dp"
+            android:background="@drawable/btn_bg"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingHorizontal="14dp"
+            android:text="🔊 Ses Cikisi: Yukleniyor..."
+            android:textAllCaps="false"
+            android:textColor="@color/text"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/mediaPrev"
+                android:layout_width="0dp"
+                android:layout_height="96dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="⏮\nOnceki"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/mediaPlay"
+                android:layout_width="0dp"
+                android:layout_height="96dp"
+                android:layout_marginHorizontal="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="⏯\nOynat / Dur"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/mediaNext"
+                android:layout_width="0dp"
+                android:layout_height="96dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="⏭\nSonraki"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="16sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/mediaVolDown"
+                android:layout_width="0dp"
+                android:layout_height="96dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="🔉\nSes -"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/mediaMute"
+                android:layout_width="0dp"
+                android:layout_height="96dp"
+                android:layout_marginHorizontal="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="🔇\nSessiz"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/mediaVolUp"
+                android:layout_width="0dp"
+                android:layout_height="96dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="🔊\nSes +"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="16sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/mediaSpace"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="Bosluk"
+                android:textAllCaps="false"
+                android:textColor="@color/text" />
+
+            <Button
+                android:id="@+id/mediaFullscreen"
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_bg"
+                android:text="Tam Ekran (F)"
+                android:textAllCaps="false"
+                android:textColor="@color/text" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- SETTINGS VIEW -->
+    <ScrollView
+        android:id="@+id/viewSettings"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <!-- Cursor speed card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/panel_bg"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Imlec Hizi (Touchpad)"
+                    android:textColor="@color/text"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <SeekBar
+                        android:id="@+id/seekSens"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:max="30"
+                        android:progress="11" />
+
+                    <TextView
+                        android:id="@+id/tvSens"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="end"
+                        android:minWidth="42dp"
+                        android:text="1.6x"
+                        android:textColor="@color/muted"
+                        android:textSize="13sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Audio output card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/panel_bg"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Ses Cikisi (Output)"
+                        android:textColor="@color/text"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnRefreshAudio"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:background="@drawable/btn_bg"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="12dp"
+                        android:text="Yenile"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/audioDeviceContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="vertical" />
+            </LinearLayout>
+
+            <!-- PC Baslangic card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/panel_bg"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="PC Baslangic"
+                    android:textColor="@color/text"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnAutostart"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/btn_bg"
+                    android:text="PC Acilinca Baslat: Kapali"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <!-- Connection card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/panel_bg"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <Button
+                    android:id="@+id/btnSettingsConnect"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:background="@drawable/btn_bg"
+                    android:text="PC Degistir / Agda Tara"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>
