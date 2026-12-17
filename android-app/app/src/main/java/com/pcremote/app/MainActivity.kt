@@ -103,6 +103,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnMediaAudioOutput: Button
     private lateinit var audioDeviceContainer: LinearLayout
     private lateinit var btnAutostart: Button
+    private lateinit var btnMediaGHelper: Button
+    private lateinit var cardGHelper: View
+    private lateinit var btnSettingsGHelper: Button
 
     private var pcAutostartEnabled = false
     private var audioDevices: List<AudioDevice> = emptyList()
@@ -134,6 +137,9 @@ class MainActivity : AppCompatActivity() {
         btnMediaAudioOutput = findViewById(R.id.btnMediaAudioOutput)
         audioDeviceContainer = findViewById(R.id.audioDeviceContainer)
         btnAutostart = findViewById(R.id.btnAutostart)
+        btnMediaGHelper = findViewById(R.id.btnMediaGHelper)
+        cardGHelper = findViewById(R.id.cardGHelper)
+        btnSettingsGHelper = findViewById(R.id.btnSettingsGHelper)
 
         val prefs = getSharedPreferences("pc_remote", Context.MODE_PRIVATE)
         currentHost = prefs.getString("host", null)
@@ -181,6 +187,7 @@ class MainActivity : AppCompatActivity() {
                 imm.showSoftInput(etKeyboard, InputMethodManager.SHOW_IMPLICIT)
             } else if ((which == 2 || which == 3) && isConnected) {
                 sendJson(JSONObject().put("type", "get_audio"))
+                sendJson(JSONObject().put("type", "get_ghelper"))
                 if (which == 3) {
                     sendJson(JSONObject().put("type", "get_pc_settings"))
                 }
@@ -284,9 +291,38 @@ class MainActivity : AppCompatActivity() {
             sendJson(JSONObject().put("type", "set_autostart").put("enabled", !pcAutostartEnabled))
         }
 
+        btnMediaGHelper.setOnClickListener {
+            sendJson(JSONObject().put("type", "cycle_ghelper_mode"))
+        }
+
+        btnSettingsGHelper.setOnClickListener {
+            sendJson(JSONObject().put("type", "cycle_ghelper_mode"))
+        }
+
         btnMediaAudioOutput.setOnClickListener {
             showAudioOutputDialog()
         }
+    }
+
+    private fun updateGHelperUi(installed: Boolean, modeId: Int, modeName: String) {
+        val vis = if (installed) View.VISIBLE else View.GONE
+        btnMediaGHelper.visibility = vis
+        cardGHelper.visibility = vis
+        if (!installed) return
+
+        val label = if (modeName.isNotEmpty()) modeName else "Mod $modeId"
+        btnMediaGHelper.text = "⚡ G-Helper: $label (Degistir)"
+        btnSettingsGHelper.text = "⚡ Mod Degistir: $label"
+
+        val tintColor = when (modeId) {
+            2 -> "#16A34A"
+            0 -> "#2563EB"
+            1 -> "#DC2626"
+            else -> "#7C3AED"
+        }
+        val tint = android.content.res.ColorStateList.valueOf(Color.parseColor(tintColor))
+        btnMediaGHelper.backgroundTintList = tint
+        btnSettingsGHelper.backgroundTintList = tint
     }
 
     private fun updateAutostartUi(enabled: Boolean) {
@@ -744,6 +780,12 @@ class MainActivity : AppCompatActivity() {
                         "pc_settings" -> {
                             val enabled = msg.optBoolean("autostart", false)
                             runOnUiThread { updateAutostartUi(enabled) }
+                        }
+                        "ghelper_state" -> {
+                            val installed = msg.optBoolean("installed", false)
+                            val modeId = msg.optInt("modeId", -1)
+                            val modeName = msg.optString("modeName", "")
+                            runOnUiThread { updateGHelperUi(installed, modeId, modeName) }
                         }
                     }
                 } catch (_: Exception) {}

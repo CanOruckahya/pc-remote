@@ -202,6 +202,32 @@ internal static class WinInput
         return null;
     }
 
+    public static void SendVk(ushort vk, ushort[]? modVks = null)
+    {
+        int modCount = modVks?.Length ?? 0;
+        var events = new List<INPUT>(modCount * 2 + 2);
+        if (modVks != null)
+        {
+            foreach (var mv in modVks)
+                events.Add(KeyInput(vk: mv, flags: ExtendedVks.Contains(mv) ? KEYEVENTF_EXTENDEDKEY : 0));
+        }
+
+        uint kFlag = ExtendedVks.Contains(vk) ? KEYEVENTF_EXTENDEDKEY : 0;
+        events.Add(KeyInput(vk: vk, flags: kFlag));
+        events.Add(KeyInput(vk: vk, flags: kFlag | KEYEVENTF_KEYUP));
+
+        if (modVks != null)
+        {
+            for (int i = modVks.Length - 1; i >= 0; i--)
+            {
+                ushort mv = modVks[i];
+                events.Add(KeyInput(vk: mv, flags: (ExtendedVks.Contains(mv) ? KEYEVENTF_EXTENDEDKEY : 0) | KEYEVENTF_KEYUP));
+            }
+        }
+
+        Send(events);
+    }
+
     public static void SendKey(string key, string[]? mods = null)
     {
         ushort? vkOpt = ResolveVk(key);
@@ -216,21 +242,7 @@ internal static class WinInput
             }
         }
 
-        var events = new List<INPUT>(modVks.Count * 2 + 2);
-        foreach (var mv in modVks)
-            events.Add(KeyInput(vk: mv, flags: ExtendedVks.Contains(mv) ? KEYEVENTF_EXTENDEDKEY : 0));
-
-        uint kFlag = ExtendedVks.Contains(vk) ? KEYEVENTF_EXTENDEDKEY : 0;
-        events.Add(KeyInput(vk: vk, flags: kFlag));
-        events.Add(KeyInput(vk: vk, flags: kFlag | KEYEVENTF_KEYUP));
-
-        for (int i = modVks.Count - 1; i >= 0; i--)
-        {
-            ushort mv = modVks[i];
-            events.Add(KeyInput(vk: mv, flags: (ExtendedVks.Contains(mv) ? KEYEVENTF_EXTENDEDKEY : 0) | KEYEVENTF_KEYUP));
-        }
-
-        Send(events);
+        SendVk(vk, modVks.Count > 0 ? modVks.ToArray() : null);
     }
 
     public static void TypeText(string text)

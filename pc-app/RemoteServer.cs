@@ -161,6 +161,7 @@ internal sealed class RemoteServer : IDisposable
                     }), ct);
                     await SendAudioStateAsync(stream, writeLock, ct);
                     await SendPcSettingsAsync(stream, writeLock, ct);
+                    await SendGHelperStateAsync(stream, writeLock, ct);
                 }
                 else
                 {
@@ -244,6 +245,23 @@ internal sealed class RemoteServer : IDisposable
         catch { /* ignore on disconnect */ }
     }
 
+    private static async Task SendGHelperStateAsync(NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct)
+    {
+        try
+        {
+            var state = GHelperController.GetState();
+            string json = JsonSerializer.Serialize(new
+            {
+                type = "ghelper_state",
+                installed = state.Installed,
+                modeId = state.ModeId,
+                modeName = state.ModeName
+            });
+            await SendWsTextAsync(stream, writeLock, json, ct);
+        }
+        catch { /* ignore on disconnect */ }
+    }
+
     private void HandleMessage(byte[] payload, ref bool authenticated, uint udpToken, NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct)
     {
         try
@@ -270,6 +288,7 @@ internal sealed class RemoteServer : IDisposable
                         }), ct);
                         _ = SendAudioStateAsync(stream, writeLock, ct);
                         _ = SendPcSettingsAsync(stream, writeLock, ct);
+                        _ = SendGHelperStateAsync(stream, writeLock, ct);
                     }
                     else
                     {
@@ -361,6 +380,19 @@ internal sealed class RemoteServer : IDisposable
                     AutostartHelper.SetEnabled(enabled);
                     AutostartChanged?.Invoke();
                     _ = SendPcSettingsAsync(stream, writeLock, ct);
+                    break;
+
+                case "get_ghelper":
+                    _ = SendGHelperStateAsync(stream, writeLock, ct);
+                    break;
+
+                case "cycle_ghelper_mode":
+                    GHelperController.CycleMode();
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(350, ct);
+                        await SendGHelperStateAsync(stream, writeLock, ct);
+                    }, ct);
                     break;
             }
         }

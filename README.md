@@ -7,6 +7,7 @@ Yerel Wi-Fi ağı üzerinden çalışan, ultra hafif **Windows System Tray** sun
 - **Canlı Ses Çubuğu & Ses Çıkışı Değiştirme**: Touchpad altında anlık Windows ana ses düzeyi kaydırıcısı ve sessize alma; **Medya** ve **Ayarlar** sekmesinden Windows ses çıkış cihazını (kulaklık, hoparlör, monitör vb.) tek dokunuşla değiştirme.
 - **Klavye**: Android klavyesinden Türkçe karakterler dahil anlık yazım + `Esc`, `Tab`, `Win`, `Alt+Tab`, `Ctrl+C/V/Z/A`, `F11` ve yön tuşları.
 - **Medya Kontrolü**: Oynat/Duraklat, Önceki/Sonraki, Sessiz, Ses +/- (telefonun fiziksel ses tuşları da desteklenir).
+- **G-Helper Performans Modu**: ASUS cihazlarda kurulu G-Helper'ın aktif modunu (**Silent / Balanced / Turbo**) gösterir ve tek dokunuşla (`Ctrl+Shift+F5`) mod değiştirir.
 - **PC Açılınca Başlat**: Hem Windows sistem tepsisi menüsünden hem de Android Ayarlar sekmesinden senkronize açılıp kapatılabilir.
 - **Otomatik Keşif & PIN**: UDP üzerinden yerel ağdaki PC'yi otomatik bulur; isteğe bağlı PIN koruması sunar.
 
