@@ -13,6 +13,7 @@ internal sealed class RemoteServer : IDisposable
     private const string WsGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private readonly int _port;
     private readonly int _discoveryPort;
+    private readonly bool _testMode;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<uint, byte> _udpTokens = new();
     private readonly CursorSmoother _smoother = new();
@@ -25,10 +26,11 @@ internal sealed class RemoteServer : IDisposable
     public event Action? ClientsChanged;
     public event Action? AutostartChanged;
 
-    public RemoteServer(int port = 8765, int discoveryPort = 8766, string? pin = null)
+    public RemoteServer(int port = 8765, int discoveryPort = 8766, string? pin = null, bool testMode = false)
     {
         _port = port;
         _discoveryPort = discoveryPort;
+        _testMode = testMode;
         Pin = string.IsNullOrWhiteSpace(pin) ? null : pin.Trim();
     }
 
@@ -144,6 +146,7 @@ internal sealed class RemoteServer : IDisposable
             var hdrBuf = new byte[2];
             var maskBuf = new byte[4];
             using var writeLock = new SemaphoreSlim(1, 1);
+            using var screenStreamer = new ScreenStreamer();
 
             try
             {
@@ -193,16 +196,26 @@ internal sealed class RemoteServer : IDisposable
                         if (authenticated && payload.Length == 5)
                         {
                             byte op = payload[0];
-                            short dx = BinaryPrimitives.ReadInt16BigEndian(payload.AsSpan(1, 2));
-                            short dy = BinaryPrimitives.ReadInt16BigEndian(payload.AsSpan(3, 2));
-                            if (op == 1) _smoother.AddDelta(dx, dy);
-                            else if (op == 2) WinInput.ScrollRaw(dx, dy);
+                            if (op == 3)
+                            {
+                                ushort absX = BinaryPrimitives.ReadUInt16BigEndian(payload.AsSpan(1, 2));
+                                ushort absY = BinaryPrimitives.ReadUInt16BigEndian(payload.AsSpan(3, 2));
+                                _smoother.FlushImmediate();
+                                WinInput.MoveMouseAbsoluteRaw(absX, absY);
+                            }
+                            else
+                            {
+                                short dx = BinaryPrimitives.ReadInt16BigEndian(payload.AsSpan(1, 2));
+                                short dy = BinaryPrimitives.ReadInt16BigEndian(payload.AsSpan(3, 2));
+                                if (op == 1) _smoother.AddDelta(dx, dy);
+                                else if (op == 2) WinInput.ScrollRaw(dx, dy);
+                            }
                         }
                         continue;
                     }
                     if (opcode != 0x1) continue;
 
-                    HandleMessage(payload, ref authenticated, udpToken, stream, writeLock, ct);
+                    HandleMessage(payload, ref authenticated, udpToken, stream, writeLock, screenStreamer, ct);
                 }
             }
             finally
@@ -262,7 +275,7 @@ internal sealed class RemoteServer : IDisposable
         catch { /* ignore on disconnect */ }
     }
 
-    private void HandleMessage(byte[] payload, ref bool authenticated, uint udpToken, NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct)
+    private void HandleMessage(byte[] payload, ref bool authenticated, uint udpToken, NetworkStream stream, SemaphoreSlim writeLock, ScreenStreamer screenStreamer, CancellationToken ct)
     {
         try
         {
@@ -393,6 +406,50 @@ internal sealed class RemoteServer : IDisposable
                         await Task.Delay(350, ct);
                         await SendGHelperStateAsync(stream, writeLock, ct);
                     }, ct);
+                    break;
+
+                case "screen_start":
+                    int maxW = root.TryGetProperty("maxWidth", out var mwP) ? mwP.GetInt32() : 1280;
+                    int qual = root.TryGetProperty("quality", out var qP) ? qP.GetInt32() : 55;
+                    int fps = root.TryGetProperty("fps", out var fP) ? fP.GetInt32() : 25;
+                    screenStreamer.Start(
+                        maxW,
+                        qual,
+                        fps,
+                        (frameBytes, token) => SendWsFrameAsync(stream, writeLock, 0x2, frameBytes, token),
+                        ct,
+                        allowTestFallback: _testMode);
+                    break;
+
+                case "screen_stop":
+                    screenStreamer.Stop();
+                    break;
+
+                case "touch_abs":
+                    double nx = root.TryGetProperty("x", out var txP) ? txP.GetDouble() : 0.5;
+                    double ny = root.TryGetProperty("y", out var tyP) ? tyP.GetDouble() : 0.5;
+                    string tAct = root.TryGetProperty("action", out var taP) ? taP.GetString() ?? "click" : "click";
+                    _smoother.FlushImmediate();
+                    WinInput.MoveMouseAbsolute(nx, ny);
+                    switch (tAct)
+                    {
+                        case "down":
+                            WinInput.MouseButton("left", "down");
+                            break;
+                        case "up":
+                            WinInput.MouseButton("left", "up");
+                            break;
+                        case "click":
+                            WinInput.MouseButton("left", "click");
+                            break;
+                        case "right_click":
+                            WinInput.MouseButton("right", "click");
+                            break;
+                        case "double_click":
+                            WinInput.MouseButton("left", "click");
+                            WinInput.MouseButton("left", "click");
+                            break;
+                    }
                     break;
             }
         }

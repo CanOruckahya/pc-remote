@@ -2,6 +2,8 @@ package com.pcremote.app
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ActivityInfo
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -24,6 +26,9 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -36,7 +41,9 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.Socket
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.SocketFactory
 import kotlin.concurrent.thread
@@ -88,14 +95,32 @@ class MainActivity : AppCompatActivity() {
     private lateinit var touchpadView: TouchpadView
     private lateinit var etKeyboard: EditText
 
+    private lateinit var topHeader: View
     private lateinit var viewTouchpad: View
+    private lateinit var viewScreen: View
     private lateinit var viewKeyboard: View
     private lateinit var viewMedia: View
     private lateinit var viewSettings: View
     private lateinit var tabTouchpad: Button
+    private lateinit var tabScreen: Button
     private lateinit var tabKeyboard: Button
     private lateinit var tabMedia: Button
     private lateinit var tabSettings: Button
+
+    private lateinit var screenTouchView: ScreenTouchView
+    private lateinit var tvScreenHint: TextView
+    private lateinit var btnScreenFullscreen: Button
+    private lateinit var btnScreenRightClick: Button
+    private lateinit var btnScreenKeyboard: Button
+    private lateinit var tvScreenFps: TextView
+
+    private val decodeExecutor = Executors.newSingleThreadExecutor()
+    private val decodingFrame = AtomicBoolean(false)
+    private var currentTab = 0
+    private var isScreenFullscreen = false
+    private var fpsCounter = 0
+    private var fpsLastTs = 0L
+    private var switchTabFn: ((Int) -> Unit)? = null
 
     private lateinit var seekVolume: SeekBar
     private lateinit var tvVolume: TextView
@@ -115,21 +140,32 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         setContentView(R.layout.activity_main)
 
+        topHeader = findViewById(R.id.topHeader)
         statusDot = findViewById(R.id.statusDot)
         tvStatus = findViewById(R.id.tvStatus)
         touchpadView = findViewById(R.id.touchpadView)
         etKeyboard = findViewById(R.id.etKeyboard)
 
         viewTouchpad = findViewById(R.id.viewTouchpad)
+        viewScreen = findViewById(R.id.viewScreen)
         viewKeyboard = findViewById(R.id.viewKeyboard)
         viewMedia = findViewById(R.id.viewMedia)
         viewSettings = findViewById(R.id.viewSettings)
         tabTouchpad = findViewById(R.id.tabTouchpad)
+        tabScreen = findViewById(R.id.tabScreen)
         tabKeyboard = findViewById(R.id.tabKeyboard)
         tabMedia = findViewById(R.id.tabMedia)
         tabSettings = findViewById(R.id.tabSettings)
+
+        screenTouchView = findViewById(R.id.screenTouchView)
+        tvScreenHint = findViewById(R.id.tvScreenHint)
+        btnScreenFullscreen = findViewById(R.id.btnScreenFullscreen)
+        btnScreenRightClick = findViewById(R.id.btnScreenRightClick)
+        btnScreenKeyboard = findViewById(R.id.btnScreenKeyboard)
+        tvScreenFps = findViewById(R.id.tvScreenFps)
 
         seekVolume = findViewById(R.id.seekVolume)
         tvVolume = findViewById(R.id.tvVolume)
@@ -149,6 +185,7 @@ class MainActivity : AppCompatActivity() {
 
         setupTabs()
         setupTouchpad(savedSens)
+        setupScreenView()
         setupVolumeBar()
         setupKeyboard()
         setupMedia()
@@ -166,12 +203,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupTabs() {
         fun selectTab(which: Int) {
-            viewTouchpad.visibility = if (which == 0) View.VISIBLE else View.GONE
-            viewKeyboard.visibility = if (which == 1) View.VISIBLE else View.GONE
-            viewMedia.visibility = if (which == 2) View.VISIBLE else View.GONE
-            viewSettings.visibility = if (which == 3) View.VISIBLE else View.GONE
+            val prevTab = currentTab
+            currentTab = which
 
-            val tabs = listOf(tabTouchpad, tabKeyboard, tabMedia, tabSettings)
+            if (prevTab == 1 && which != 1) {
+                if (isConnected) sendJson(JSONObject().put("type", "screen_stop"))
+                if (isScreenFullscreen) setScreenFullscreen(false)
+            }
+
+            viewTouchpad.visibility = if (which == 0) View.VISIBLE else View.GONE
+            viewScreen.visibility = if (which == 1) View.VISIBLE else View.GONE
+            viewKeyboard.visibility = if (which == 2) View.VISIBLE else View.GONE
+            viewMedia.visibility = if (which == 3) View.VISIBLE else View.GONE
+            viewSettings.visibility = if (which == 4) View.VISIBLE else View.GONE
+
+            val tabs = listOf(tabTouchpad, tabScreen, tabKeyboard, tabMedia, tabSettings)
             tabs.forEachIndexed { i, btn ->
                 if (i == which) {
                     btn.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
@@ -182,22 +228,109 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             if (which == 1) {
+                if (isConnected) startScreenStream()
+            } else if (which == 2) {
                 etKeyboard.requestFocus()
                 val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
                 imm.showSoftInput(etKeyboard, InputMethodManager.SHOW_IMPLICIT)
-            } else if ((which == 2 || which == 3) && isConnected) {
+            } else if ((which == 3 || which == 4) && isConnected) {
                 sendJson(JSONObject().put("type", "get_audio"))
                 sendJson(JSONObject().put("type", "get_ghelper"))
-                if (which == 3) {
+                if (which == 4) {
                     sendJson(JSONObject().put("type", "get_pc_settings"))
                 }
             }
         }
 
+        switchTabFn = ::selectTab
         tabTouchpad.setOnClickListener { selectTab(0) }
-        tabKeyboard.setOnClickListener { selectTab(1) }
-        tabMedia.setOnClickListener { selectTab(2) }
-        tabSettings.setOnClickListener { selectTab(3) }
+        tabScreen.setOnClickListener { selectTab(1) }
+        tabKeyboard.setOnClickListener { selectTab(2) }
+        tabMedia.setOnClickListener { selectTab(3) }
+        tabSettings.setOnClickListener { selectTab(4) }
+    }
+
+    private fun startScreenStream() {
+        fpsCounter = 0
+        fpsLastTs = System.currentTimeMillis()
+        sendJson(
+            JSONObject()
+                .put("type", "screen_start")
+                .put("maxWidth", 1280)
+                .put("quality", 55)
+                .put("fps", 25)
+        )
+    }
+
+    private fun setScreenFullscreen(fullscreen: Boolean) {
+        isScreenFullscreen = fullscreen
+        topHeader.visibility = if (fullscreen) View.GONE else View.VISIBLE
+        btnScreenFullscreen.text = if (fullscreen) "⛶ Dikey" else "⛶ Yatay"
+        requestedOrientation = if (fullscreen) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+
+        WindowCompat.setDecorFitsSystemWindows(window, !fullscreen)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        if (fullscreen) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun setupScreenView() {
+        screenTouchView.onTouchAction = { nx, ny, action ->
+            sendJson(
+                JSONObject()
+                    .put("type", "touch_abs")
+                    .put("x", nx.toDouble())
+                    .put("y", ny.toDouble())
+                    .put("action", action)
+            )
+        }
+
+        screenTouchView.onAbsMove = { nx, ny ->
+            val ax = (nx * 65535f).toInt().coerceIn(0, 65535)
+            val ay = (ny * 65535f).toInt().coerceIn(0, 65535)
+            webSocket?.send(
+                ByteString.of(
+                    3.toByte(),
+                    (ax shr 8).toByte(),
+                    ax.toByte(),
+                    (ay shr 8).toByte(),
+                    ay.toByte()
+                )
+            )
+        }
+
+        screenTouchView.onScroll = { dx, dy -> enqueueScroll(dx, dy) }
+
+        screenTouchView.onRightClickModeConsumed = {
+            btnScreenRightClick.backgroundTintList = null
+        }
+
+        btnScreenFullscreen.setOnClickListener {
+            setScreenFullscreen(!isScreenFullscreen)
+        }
+
+        btnScreenRightClick.setOnClickListener {
+            val next = !screenTouchView.rightClickMode
+            screenTouchView.rightClickMode = next
+            btnScreenRightClick.backgroundTintList = if (next) {
+                android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
+            } else {
+                null
+            }
+        }
+
+        btnScreenKeyboard.setOnClickListener {
+            switchTabFn?.invoke(2)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -758,6 +891,9 @@ class MainActivity : AppCompatActivity() {
                                     udpReady = false
                                     probeUdp(host, uPort, tok)
                                 }
+                                if (currentTab == 1) {
+                                    runOnUiThread { startScreenStream() }
+                                }
                             }
                         }
                         "auth_ok" -> {
@@ -768,6 +904,9 @@ class MainActivity : AppCompatActivity() {
                                 udpPort = uPort
                                 udpReady = false
                                 probeUdp(host, uPort, tok)
+                            }
+                            if (currentTab == 1) {
+                                runOnUiThread { startScreenStream() }
                             }
                         }
                         "auth_fail" -> {
@@ -789,6 +928,35 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 } catch (_: Exception) {}
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (bytes.size <= 5 || bytes[0] != 0x10.toByte()) return
+                if (!decodingFrame.compareAndSet(false, true)) return
+                decodeExecutor.execute {
+                    try {
+                        val arr = bytes.toByteArray()
+                        val bmp = BitmapFactory.decodeByteArray(arr, 5, arr.size - 5)
+                        if (bmp != null) {
+                            runOnUiThread {
+                                if (tvScreenHint.visibility != View.GONE) {
+                                    tvScreenHint.visibility = View.GONE
+                                }
+                                screenTouchView.updateFrame(bmp)
+                                fpsCounter++
+                                val now = System.currentTimeMillis()
+                                if (now - fpsLastTs >= 1000L) {
+                                    tvScreenFps.text = "$fpsCounter fps"
+                                    fpsCounter = 0
+                                    fpsLastTs = now
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        decodingFrame.set(false)
+                    }
+                }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -947,10 +1115,16 @@ class MainActivity : AppCompatActivity() {
             }
             if (wifiLock?.isHeld == false) wifiLock?.acquire()
         } catch (_: Exception) {}
+        if (currentTab == 1 && isConnected) {
+            startScreenStream()
+        }
     }
 
     override fun onPause() {
         super.onPause()
+        if (currentTab == 1 && isConnected) {
+            sendJson(JSONObject().put("type", "screen_stop"))
+        }
         try {
             if (wifiLock?.isHeld == true) wifiLock?.release()
         } catch (_: Exception) {}
@@ -961,6 +1135,7 @@ class MainActivity : AppCompatActivity() {
         senderRunning = false
         udpReady = false
         synchronized(senderLock) { senderLock.notifyAll() }
+        decodeExecutor.shutdownNow()
         try { udpSocket?.close() } catch (_: Exception) {}
         webSocket?.close(1000, "destroy")
     }

@@ -7,7 +7,7 @@ internal static class Program
     {
         if (args.Length == 3 && args[0] == "--test-ports")
         {
-            using var srv = new RemoteServer(int.Parse(args[1]), int.Parse(args[2]), null);
+            using var srv = new RemoteServer(int.Parse(args[1]), int.Parse(args[2]), null, testMode: true);
             srv.Start();
             Thread.Sleep(Timeout.Infinite);
             return;

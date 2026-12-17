@@ -76,6 +76,7 @@ internal sealed class TrayAppContext : ApplicationContext
         using var form = new Form
         {
             Text = "PC Remote - Ayarlar",
+            Icon = _trayIcon.Icon,
             Width = 320,
             Height = 195,
             FormBorderStyle = FormBorderStyle.FixedDialog,

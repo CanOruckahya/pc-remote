@@ -8,6 +8,7 @@
 
     <!-- Top bar -->
     <LinearLayout
+        android:id="@+id/topHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
@@ -21,24 +22,24 @@
             android:layout_weight="1"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="6dp">
+            android:padding="4dp">
 
             <View
                 android:id="@+id/statusDot"
-                android:layout_width="10dp"
-                android:layout_height="10dp"
+                android:layout_width="9dp"
+                android:layout_height="9dp"
                 android:background="@color/red" />
 
             <TextView
                 android:id="@+id/tvStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="6dp"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Bagli degil (Dokun)"
+                android:text="Bagli degil"
                 android:textColor="@color/text"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -55,11 +56,23 @@
                 android:layout_height="34dp"
                 android:backgroundTint="@color/accent"
                 android:minWidth="0dp"
-                android:paddingHorizontal="8dp"
-                android:text="Touchpad"
+                android:paddingHorizontal="7dp"
+                android:text="Pad"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/tabScreen"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:backgroundTint="@color/surface"
+                android:minWidth="0dp"
+                android:paddingHorizontal="7dp"
+                android:text="Ekran"
+                android:textAllCaps="false"
+                android:textColor="@color/muted"
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/tabKeyboard"
@@ -67,11 +80,11 @@
                 android:layout_height="34dp"
                 android:backgroundTint="@color/surface"
                 android:minWidth="0dp"
-                android:paddingHorizontal="8dp"
+                android:paddingHorizontal="7dp"
                 android:text="Klavye"
                 android:textAllCaps="false"
                 android:textColor="@color/muted"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/tabMedia"
@@ -79,11 +92,11 @@
                 android:layout_height="34dp"
                 android:backgroundTint="@color/surface"
                 android:minWidth="0dp"
-                android:paddingHorizontal="8dp"
+                android:paddingHorizontal="7dp"
                 android:text="Medya"
                 android:textAllCaps="false"
                 android:textColor="@color/muted"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/tabSettings"
@@ -91,11 +104,11 @@
                 android:layout_height="34dp"
                 android:backgroundTint="@color/surface"
                 android:minWidth="0dp"
-                android:paddingHorizontal="9dp"
+                android:paddingHorizontal="8dp"
                 android:text="⚙"
                 android:textAllCaps="false"
                 android:textColor="@color/muted"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -274,6 +287,90 @@
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
+
+    <!-- SCREEN MIRROR VIEW -->
+    <FrameLayout
+        android:id="@+id/viewScreen"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@drawable/panel_bg"
+        android:visibility="gone">
+
+        <com.pcremote.app.ScreenTouchView
+            android:id="@+id/screenTouchView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <TextView
+            android:id="@+id/tvScreenHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:text="Ekran yukleniyor...\nDokun: Sol Tik • Basili tut: Sag Tik\nSurukle: Tasima • 2 parmak: Scroll"
+            android:textColor="@color/muted"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="10dp"
+            android:background="#CC141822"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp">
+
+            <Button
+                android:id="@+id/btnScreenFullscreen"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:background="@drawable/btn_bg"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="⛶ Yatay"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnScreenRightClick"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/btn_bg"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="Sag Tik"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnScreenKeyboard"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/btn_bg"
+                android:minWidth="0dp"
+                android:paddingHorizontal="10dp"
+                android:text="⌨"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tvScreenFps"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="-- fps"
+                android:textColor="@color/muted"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </FrameLayout>
 
     <!-- KEYBOARD VIEW -->
     <LinearLayout

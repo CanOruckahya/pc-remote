@@ -16,6 +16,7 @@ internal static class WinInput
     private const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
     private const uint MOUSEEVENTF_WHEEL = 0x0800;
     private const uint MOUSEEVENTF_HWHEEL = 0x1000;
+    private const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
 
     private const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     private const uint KEYEVENTF_KEYUP = 0x0002;
@@ -145,6 +146,20 @@ internal static class WinInput
     {
         if (dx == 0 && dy == 0) return;
         var input = MouseInput(dx: dx, dy: dy, flags: MOUSEEVENTF_MOVE);
+        SendInput(1, ref input, InputSize);
+    }
+
+    public static void MoveMouseAbsoluteRaw(ushort absX, ushort absY)
+    {
+        var input = MouseInput(dx: absX, dy: absY, flags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE);
+        SendInput(1, ref input, InputSize);
+    }
+
+    public static void MoveMouseAbsolute(double normX, double normY)
+    {
+        int ax = (int)Math.Clamp(Math.Round(normX * 65535.0), 0, 65535);
+        int ay = (int)Math.Clamp(Math.Round(normY * 65535.0), 0, 65535);
+        var input = MouseInput(dx: ax, dy: ay, flags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE);
         SendInput(1, ref input, InputSize);
     }
 

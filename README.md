@@ -4,6 +4,7 @@ Yerel Wi-Fi ağı üzerinden çalışan, ultra hafif **Windows System Tray** sun
 
 ## Özellikler
 - **Touchpad (500Hz Mikro-İnterpolasyon + UDP)**: 1 parmakla akıcı imleç kontrolü, dokunarak sol tık, çift dokunup sürükleme, 2 parmakla sağ tık ve kaydırma, altta Sol/Orta/Sağ tık butonları.
+- **Canlı Ekran Yansıtma & Dokunmatik Kontrol (`Ekran` sekmesi)**: PC ekranını canlı JPEG akışı olarak telefona yansıtır; doğrudan ekrana dokunarak tıklama, basılı tutarak sağ tık, sürükleyerek taşıma, 2 parmakla kaydırma ve tam ekran yatay mod sunar.
 - **Canlı Ses Çubuğu & Ses Çıkışı Değiştirme**: Touchpad altında anlık Windows ana ses düzeyi kaydırıcısı ve sessize alma; **Medya** ve **Ayarlar** sekmesinden Windows ses çıkış cihazını (kulaklık, hoparlör, monitör vb.) tek dokunuşla değiştirme.
 - **Klavye**: Android klavyesinden Türkçe karakterler dahil anlık yazım + `Esc`, `Tab`, `Win`, `Alt+Tab`, `Ctrl+C/V/Z/A`, `F11` ve yön tuşları.
 - **Medya Kontrolü**: Oynat/Duraklat, Önceki/Sonraki, Sessiz, Ses +/- (telefonun fiziksel ses tuşları da desteklenir).

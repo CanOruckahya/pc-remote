@@ -17,7 +17,10 @@ internal static class GHelperController
         {
             string path = ConfigPath;
             if (!File.Exists(path))
-                return new GHelperState(false, -1, "");
+            {
+                bool running = System.Diagnostics.Process.GetProcessesByName("GHelper").Length > 0;
+                return running ? new GHelperState(true, 0, "G-Helper") : new GHelperState(false, -1, "");
+            }
 
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using var doc = JsonDocument.Parse(stream);

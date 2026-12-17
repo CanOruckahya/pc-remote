@@ -3,36 +3,27 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- PC monitor frame -->
-    <path
-        android:fillColor="#131B2E"
-        android:strokeColor="#3B82F6"
-        android:strokeWidth="3.2"
-        android:pathData="M24,29h44a4,4 0 0,1 4,4v28a4,4 0 0,1 -4,4h-44a4,4 0 0,1 -4,-4v-28a4,4 0 0,1 4,-4z" />
-    <!-- Monitor stand -->
-    <path
-        android:strokeColor="#3B82F6"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="round"
-        android:pathData="M46,66v9M36,75h18" />
-    <!-- White cursor arrow inside screen -->
-    <path
-        android:fillColor="#F1F5F9"
-        android:pathData="M31,37v17l5,-4.5l4.2,6.2l3,-2l-4.2,-6.2l6,-0.7z" />
-    <!-- Wireless arc -->
+    <!-- Inner wireless arc -->
     <path
         android:strokeColor="#38BDF8"
-        android:strokeWidth="2.4"
+        android:strokeWidth="3.6"
         android:strokeLineCap="round"
-        android:pathData="M51,37a10,10 0 0,1 11,7" />
-    <!-- Overlapping phone / touchpad badge -->
+        android:pathData="M58,31a13,13 0 0,1 13,13" />
+    <!-- Outer wireless arc -->
     <path
-        android:fillColor="#1E293B"
-        android:strokeColor="#38BDF8"
-        android:strokeWidth="3"
-        android:pathData="M62,48h19a4,4 0 0,1 4,4v29a4,4 0 0,1 -4,4h-19a4,4 0 0,1 -4,-4v-29a4,4 0 0,1 4,-4z" />
-    <!-- Green active indicator dot -->
+        android:strokeColor="#60A5FA"
+        android:strokeWidth="3.6"
+        android:strokeLineCap="round"
+        android:pathData="M58,22a22,22 0 0,1 22,22" />
+    <!-- Bold centered cursor pointer arrow -->
     <path
-        android:fillColor="#22C55E"
-        android:pathData="M71.5,62.5a4,4 0 1,0 0,8a4,4 0 1,0 0,-8z" />
+        android:fillColor="#F8FAFC"
+        android:strokeColor="#BAE6FD"
+        android:strokeWidth="1.2"
+        android:strokeLineJoin="round"
+        android:pathData="M31,29v46l13,-12l8.5,16l8,-4.5l-8.5,-16l16,-1.5z" />
+    <!-- Emerald green active dot -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M73,65a6,6 0 1,0 0,12a6,6 0 1,0 0,-12z" />
 </vector>
