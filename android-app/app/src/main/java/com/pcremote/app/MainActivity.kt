@@ -96,6 +96,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etKeyboard: EditText
 
     private lateinit var topHeader: View
+    private lateinit var bottomNav: View
+    private lateinit var btnTopGHelper: Button
     private lateinit var viewTouchpad: View
     private lateinit var viewScreen: View
     private lateinit var viewKeyboard: View
@@ -133,6 +135,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSettingsGHelper: Button
 
     private var pcAutostartEnabled = false
+    @Volatile private var serverSupportsV12 = false
     private var audioDevices: List<AudioDevice> = emptyList()
     @Volatile private var isUserDraggingVolume = false
     private var lastVolSentMs = 0L
@@ -144,6 +147,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         topHeader = findViewById(R.id.topHeader)
+        bottomNav = findViewById(R.id.bottomNav)
+        btnTopGHelper = findViewById(R.id.btnTopGHelper)
         statusDot = findViewById(R.id.statusDot)
         tvStatus = findViewById(R.id.tvStatus)
         touchpadView = findViewById(R.id.touchpadView)
@@ -223,7 +228,7 @@ class MainActivity : AppCompatActivity() {
                     btn.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
                     btn.setTextColor(Color.WHITE)
                 } else {
-                    btn.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#141822"))
+                    btn.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#111622"))
                     btn.setTextColor(Color.parseColor("#94A3B8"))
                 }
             }
@@ -251,6 +256,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startScreenStream() {
+        if (!serverSupportsV12) {
+            tvScreenHint.visibility = View.VISIBLE
+            tvScreenHint.text = "PC'deki PcRemote.exe eski surum!\nSaat yanindan eski uygulamayi kapatip\nyeni PcRemote.exe'yi calistirin."
+            return
+        }
+        tvScreenHint.text = "Ekran yukleniyor...\nDokun: Sol Tik • Basili tut: Sag Tik\nSurukle: Tasima • 2 parmak: Scroll"
         fpsCounter = 0
         fpsLastTs = System.currentTimeMillis()
         sendJson(
@@ -265,6 +276,7 @@ class MainActivity : AppCompatActivity() {
     private fun setScreenFullscreen(fullscreen: Boolean) {
         isScreenFullscreen = fullscreen
         topHeader.visibility = if (fullscreen) View.GONE else View.VISIBLE
+        bottomNav.visibility = if (fullscreen) View.GONE else View.VISIBLE
         btnScreenFullscreen.text = if (fullscreen) "⛶ Dikey" else "⛶ Yatay"
         requestedOrientation = if (fullscreen) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -432,6 +444,10 @@ class MainActivity : AppCompatActivity() {
             sendJson(JSONObject().put("type", "cycle_ghelper_mode"))
         }
 
+        btnTopGHelper.setOnClickListener {
+            sendJson(JSONObject().put("type", "cycle_ghelper_mode"))
+        }
+
         btnMediaAudioOutput.setOnClickListener {
             showAudioOutputDialog()
         }
@@ -439,11 +455,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateGHelperUi(installed: Boolean, modeId: Int, modeName: String) {
         val vis = if (installed) View.VISIBLE else View.GONE
+        btnTopGHelper.visibility = vis
         btnMediaGHelper.visibility = vis
         cardGHelper.visibility = vis
         if (!installed) return
 
         val label = if (modeName.isNotEmpty()) modeName else "Mod $modeId"
+        btnTopGHelper.text = "⚡ $label"
         btnMediaGHelper.text = "⚡ G-Helper: $label (Degistir)"
         btnSettingsGHelper.text = "⚡ Mod Degistir: $label"
 
@@ -454,6 +472,7 @@ class MainActivity : AppCompatActivity() {
             else -> "#7C3AED"
         }
         val tint = android.content.res.ColorStateList.valueOf(Color.parseColor(tintColor))
+        btnTopGHelper.backgroundTintList = tint
         btnMediaGHelper.backgroundTintList = tint
         btnSettingsGHelper.backgroundTintList = tint
     }
@@ -849,7 +868,7 @@ class MainActivity : AppCompatActivity() {
     private fun setStatus(connected: Boolean, text: String) {
         runOnUiThread {
             isConnected = connected
-            statusDot.setBackgroundColor(
+            statusDot.backgroundTintList = android.content.res.ColorStateList.valueOf(
                 Color.parseColor(if (connected) "#22C55E" else "#EF4444")
             )
             tvStatus.text = text
@@ -858,6 +877,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun connect(host: String, port: Int) {
         udpReady = false
+        serverSupportsV12 = false
         webSocket?.close(1000, "reconnect")
         currentHost = host
         currentPort = port
@@ -883,6 +903,7 @@ class MainActivity : AppCompatActivity() {
                                     runOnUiThread { showPinDialog(false) }
                                 }
                             } else {
+                                serverSupportsV12 = msg.optString("version", "").isNotEmpty()
                                 val tok = msg.optLong("udpToken", 0L)
                                 val uPort = msg.optInt("udpPort", 8766)
                                 if (tok != 0L) {
@@ -897,6 +918,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                         "auth_ok" -> {
+                            serverSupportsV12 = msg.optString("version", "").isNotEmpty()
                             val tok = msg.optLong("udpToken", 0L)
                             val uPort = msg.optInt("udpPort", 8766)
                             if (tok != 0L) {
@@ -961,11 +983,13 @@ class MainActivity : AppCompatActivity() {
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 udpReady = false
+                serverSupportsV12 = false
                 setStatus(false, "Baglanti koptu (Dokun)")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 udpReady = false
+                serverSupportsV12 = false
                 setStatus(false, "Baglanamadi (Dokun)")
             }
         })

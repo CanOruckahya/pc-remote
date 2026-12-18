@@ -159,6 +159,7 @@ internal sealed class RemoteServer : IDisposable
                     {
                         type = "auth_required",
                         required = false,
+                        version = "1.3.0",
                         udpToken,
                         udpPort = _discoveryPort
                     }), ct);
@@ -296,6 +297,7 @@ internal sealed class RemoteServer : IDisposable
                         _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
                         {
                             type = "auth_ok",
+                            version = "1.3.0",
                             udpToken,
                             udpPort = _discoveryPort
                         }), ct);

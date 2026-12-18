@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0B0D12</color>
-    <color name="surface">#141822</color>
-    <color name="surface2">#1C2230</color>
-    <color name="border">#273043</color>
-    <color name="text">#E2E8F0</color>
+    <color name="bg">#090C12</color>
+    <color name="surface">#121723</color>
+    <color name="surface2">#192132</color>
+    <color name="border">#26324A</color>
+    <color name="text">#F1F5F9</color>
     <color name="muted">#94A3B8</color>
     <color name="accent">#3B82F6</color>
     <color name="green">#22C55E</color>

@@ -158,7 +158,7 @@ internal sealed class ScreenStreamer : IDisposable
                         ? Math.Max(1, (int)Math.Round(srcH * (maxWidth / (double)srcW)))
                         : srcH;
 
-                    targetBmp = new Bitmap(outW, outH, PixelFormat.Format24bppRgb);
+                    targetBmp = new Bitmap(outW, outH, PixelFormat.Format32bppRgb);
                     targetG = Graphics.FromImage(targetBmp);
                     targetG.InterpolationMode = InterpolationMode.Low;
                     targetG.CompositingQuality = CompositingQuality.HighSpeed;
@@ -172,7 +172,7 @@ internal sealed class ScreenStreamer : IDisposable
                     {
                         if (fallbackRawBmp == null)
                         {
-                            fallbackRawBmp = new Bitmap(srcW, srcH, PixelFormat.Format24bppRgb);
+                            fallbackRawBmp = new Bitmap(srcW, srcH, PixelFormat.Format32bppRgb);
                             fallbackRawG = Graphics.FromImage(fallbackRawBmp);
                         }
                         fallbackRawG!.CopyFromScreen(bounds.X, bounds.Y, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
@@ -202,8 +202,18 @@ internal sealed class ScreenStreamer : IDisposable
                     double scaleY = outH / (double)srcH;
                     float cx = (float)((cur.X - bounds.X) * scaleX);
                     float cy = (float)((cur.Y - bounds.Y) * scaleY);
-                    targetG!.FillEllipse(cursorBrush, cx - 5f, cy - 5f, 10f, 10f);
-                    targetG.DrawEllipse(cursorPen, cx - 5f, cy - 5f, 10f, 10f);
+                    PointF[] arrow =
+                    [
+                        new PointF(cx, cy),
+                        new PointF(cx, cy + 16f),
+                        new PointF(cx + 4.5f, cy + 12f),
+                        new PointF(cx + 8f, cy + 18f),
+                        new PointF(cx + 10.5f, cy + 16.5f),
+                        new PointF(cx + 7f, cy + 10.5f),
+                        new PointF(cx + 12f, cy + 10f)
+                    ];
+                    targetG!.FillPolygon(cursorBrush, arrow);
+                    targetG.DrawPolygon(cursorPen, arrow);
                 }
 
                 ms.SetLength(5);
