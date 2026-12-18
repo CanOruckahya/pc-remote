@@ -11,12 +11,20 @@ namespace PcRemote;
 internal sealed class RemoteServer : IDisposable
 {
     private const string WsGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+    private const int MaxClients = 4;
+    private const int MaxAuthFailures = 5;
+    private const int LockoutSeconds = 60;
+
+    private readonly record struct AuthFailEntry(int Count, DateTime LockUntilUtc);
+
     private readonly int _port;
     private readonly int _discoveryPort;
     private readonly bool _testMode;
     private readonly CancellationTokenSource _cts = new();
-    private readonly ConcurrentDictionary<uint, byte> _udpTokens = new();
+    private readonly ConcurrentDictionary<uint, IPAddress> _udpTokens = new();
     private readonly ConcurrentDictionary<uint, Func<string, Task>> _authenticatedSenders = new();
+    private readonly ConcurrentDictionary<uint, TcpClient> _activeClients = new();
+    private readonly ConcurrentDictionary<IPAddress, AuthFailEntry> _authFailures = new();
     private readonly CursorSmoother _smoother = new();
     private TcpListener? _tcpListener;
     private UdpClient? _udpDiscovery;
@@ -27,6 +35,7 @@ internal sealed class RemoteServer : IDisposable
     public int ClientCount => Volatile.Read(ref _clientCount);
     public event Action? ClientsChanged;
     public event Action? AutostartChanged;
+    public event Action<string, string>? ClientAuthenticated;
 
     public RemoteServer(int port = 8765, int discoveryPort = 8766, string? pin = null, bool testMode = false)
     {
@@ -75,6 +84,69 @@ internal sealed class RemoteServer : IDisposable
         }
     }
 
+    private static IPAddress NormalizeIp(IPAddress ip)
+        => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+
+    public static bool IsLanOrLoopback(IPAddress ip)
+    {
+        ip = NormalizeIp(ip);
+        if (IPAddress.IsLoopback(ip)) return true;
+
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            byte[] b = ip.GetAddressBytes();
+            return b[0] == 10
+                || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+                || (b[0] == 192 && b[1] == 168)
+                || (b[0] == 169 && b[1] == 254);
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (ip.IsIPv6LinkLocal) return true;
+            byte[] b = ip.GetAddressBytes();
+            return (b[0] & 0xFE) == 0xFC;
+        }
+
+        return false;
+    }
+
+    private static string GenerateNonce()
+        => Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+
+    private static string SanitizeDeviceName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "Android";
+        string cleaned = new string(raw.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (cleaned.Length == 0) return "Android";
+        return cleaned.Length <= 40 ? cleaned : cleaned[..40];
+    }
+
+    private static bool TryFromHex(string hex, out byte[] bytes)
+    {
+        bytes = [];
+        if (hex.Length == 0 || (hex.Length & 1) != 0) return false;
+        try
+        {
+            bytes = Convert.FromHexString(hex);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public void DisconnectAllClients()
+    {
+        _udpTokens.Clear();
+        _authenticatedSenders.Clear();
+        foreach (var client in _activeClients.Values)
+        {
+            try { client.Close(); } catch { /* ignore */ }
+        }
+    }
+
     private static uint GenerateToken()
     {
         Span<byte> bytes = stackalloc byte[4];
@@ -90,11 +162,14 @@ internal sealed class RemoteServer : IDisposable
             try
             {
                 var result = await _udpDiscovery.ReceiveAsync(ct);
+                if (!IsLanOrLoopback(result.RemoteEndPoint.Address)) continue;
+
                 byte[] buf = result.Buffer;
                 if (buf.Length == 10 && buf[0] == 0xFE)
                 {
                     uint token = BinaryPrimitives.ReadUInt32BigEndian(buf.AsSpan(1, 4));
-                    if (_udpTokens.ContainsKey(token))
+                    var senderIp = NormalizeIp(result.RemoteEndPoint.Address);
+                    if (_udpTokens.TryGetValue(token, out var allowedIp) && allowedIp.Equals(senderIp))
                     {
                         byte op = buf[5];
                         short dx = BinaryPrimitives.ReadInt16BigEndian(buf.AsSpan(6, 2));
@@ -130,6 +205,12 @@ internal sealed class RemoteServer : IDisposable
             try
             {
                 var client = await _tcpListener.AcceptTcpClientAsync(ct);
+                var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
+                if (remoteIp == null || !IsLanOrLoopback(remoteIp) || ClientCount >= MaxClients)
+                {
+                    client.Dispose();
+                    continue;
+                }
                 client.NoDelay = true;
                 _ = Task.Run(() => HandleClientAsync(client, ct), ct);
             }
@@ -140,10 +221,20 @@ internal sealed class RemoteServer : IDisposable
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
     {
+        var remoteEndpoint = client.Client.RemoteEndPoint as IPEndPoint;
+        if (remoteEndpoint == null)
+        {
+            client.Dispose();
+            return;
+        }
+        IPAddress remoteIp = NormalizeIp(remoteEndpoint.Address);
+
         using (client)
         await using (var stream = client.GetStream())
         {
-            string? wsKey = await ReadHttpUpgradeKeyAsync(stream, ct);
+            using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            handshakeCts.CancelAfter(TimeSpan.FromSeconds(5));
+            string? wsKey = await ReadHttpUpgradeKeyAsync(stream, handshakeCts.Token);
             if (wsKey == null) return;
 
             byte[] hash = SHA1.HashData(Encoding.ASCII.GetBytes(wsKey + WsGuid));
@@ -160,6 +251,7 @@ internal sealed class RemoteServer : IDisposable
             ClientsChanged?.Invoke();
 
             uint udpToken = GenerateToken();
+            _activeClients[udpToken] = client;
             var hdrBuf = new byte[2];
             var maskBuf = new byte[4];
             using var writeLock = new SemaphoreSlim(1, 1);
@@ -169,15 +261,17 @@ internal sealed class RemoteServer : IDisposable
             {
                 using var readStream = new BufferedStream(stream, 8192);
                 bool authenticated = string.IsNullOrEmpty(Pin);
+                bool notifiedDevice = false;
+                string authNonce = GenerateNonce();
                 if (authenticated)
                 {
-                    _udpTokens[udpToken] = 1;
+                    _udpTokens[udpToken] = remoteIp;
                     _authenticatedSenders[udpToken] = text => SendWsTextAsync(stream, writeLock, text, ct);
                     await SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
                     {
                         type = "auth_required",
                         required = false,
-                        version = "1.5.0",
+                        version = "1.6.0",
                         udpToken,
                         udpPort = _discoveryPort
                     }), ct);
@@ -191,7 +285,9 @@ internal sealed class RemoteServer : IDisposable
                     await SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
                     {
                         type = "auth_required",
-                        required = true
+                        required = true,
+                        nonce = authNonce,
+                        version = "1.6.0"
                     }), ct);
                 }
 
@@ -235,11 +331,12 @@ internal sealed class RemoteServer : IDisposable
                     }
                     if (opcode != 0x1) continue;
 
-                    HandleMessage(payload, ref authenticated, udpToken, stream, writeLock, screenStreamer, ct);
+                    HandleMessage(payload, ref authenticated, ref notifiedDevice, ref authNonce, remoteIp, udpToken, stream, writeLock, screenStreamer, ct);
                 }
             }
             finally
             {
+                _activeClients.TryRemove(udpToken, out _);
                 _authenticatedSenders.TryRemove(udpToken, out _);
                 _udpTokens.TryRemove(udpToken, out _);
                 Interlocked.Decrement(ref _clientCount);
@@ -312,7 +409,7 @@ internal sealed class RemoteServer : IDisposable
         catch { /* ignore on disconnect */ }
     }
 
-    private void HandleMessage(byte[] payload, ref bool authenticated, uint udpToken, NetworkStream stream, SemaphoreSlim writeLock, ScreenStreamer screenStreamer, CancellationToken ct)
+    private void HandleMessage(byte[] payload, ref bool authenticated, ref bool notifiedDevice, ref string authNonce, IPAddress remoteIp, uint udpToken, NetworkStream stream, SemaphoreSlim writeLock, ScreenStreamer screenStreamer, CancellationToken ct)
     {
         try
         {
@@ -325,16 +422,42 @@ internal sealed class RemoteServer : IDisposable
             {
                 if (type == "auth")
                 {
-                    string provided = root.TryGetProperty("pin", out var p) ? p.GetString() ?? "" : "";
-                    if (provided == Pin)
+                    if (_authFailures.TryGetValue(remoteIp, out var entry) && DateTime.UtcNow < entry.LockUntilUtc)
                     {
+                        int secs = Math.Max(1, (int)Math.Ceiling((entry.LockUntilUtc - DateTime.UtcNow).TotalSeconds));
+                        _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
+                        {
+                            type = "auth_locked",
+                            seconds = secs
+                        }), ct);
+                        return;
+                    }
+
+                    byte[] expectedMac = HMACSHA256.HashData(
+                        Encoding.UTF8.GetBytes(Pin ?? ""),
+                        Encoding.UTF8.GetBytes(authNonce));
+                    string providedHmac = root.TryGetProperty("hmac", out var hP) ? hP.GetString() ?? "" : "";
+
+                    bool matched = providedHmac.Length == 64
+                        && TryFromHex(providedHmac, out byte[] providedMac)
+                        && providedMac.Length == expectedMac.Length
+                        && CryptographicOperations.FixedTimeEquals(providedMac, expectedMac);
+
+                    if (matched)
+                    {
+                        _authFailures.TryRemove(remoteIp, out _);
                         authenticated = true;
-                        _udpTokens[udpToken] = 1;
+                        notifiedDevice = true;
+                        _udpTokens[udpToken] = remoteIp;
                         _authenticatedSenders[udpToken] = text => SendWsTextAsync(stream, writeLock, text, ct);
+
+                        string deviceName = SanitizeDeviceName(root.TryGetProperty("device", out var dP) ? dP.GetString() : null);
+                        ClientAuthenticated?.Invoke(deviceName, remoteIp.ToString());
+
                         _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
                         {
                             type = "auth_ok",
-                            version = "1.5.0",
+                            version = "1.6.0",
                             udpToken,
                             udpPort = _discoveryPort
                         }), ct);
@@ -345,8 +468,42 @@ internal sealed class RemoteServer : IDisposable
                     }
                     else
                     {
-                        _ = SendWsTextAsync(stream, writeLock, "{\"type\":\"auth_fail\"}", ct);
+                        authNonce = GenerateNonce();
+                        int prevCount = _authFailures.TryGetValue(remoteIp, out var prev) && prev.LockUntilUtc == DateTime.MinValue
+                            ? prev.Count
+                            : 0;
+                        int newCount = prevCount + 1;
+                        if (newCount >= MaxAuthFailures)
+                        {
+                            _authFailures[remoteIp] = new AuthFailEntry(0, DateTime.UtcNow.AddSeconds(LockoutSeconds));
+                            _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
+                            {
+                                type = "auth_locked",
+                                seconds = LockoutSeconds
+                            }), ct);
+                        }
+                        else
+                        {
+                            _authFailures[remoteIp] = new AuthFailEntry(newCount, DateTime.MinValue);
+                            _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
+                            {
+                                type = "auth_fail",
+                                remaining = MaxAuthFailures - newCount,
+                                nonce = authNonce
+                            }), ct);
+                        }
                     }
+                }
+                return;
+            }
+
+            if (type == "hello")
+            {
+                if (!notifiedDevice)
+                {
+                    notifiedDevice = true;
+                    string deviceName = SanitizeDeviceName(root.TryGetProperty("device", out var dP) ? dP.GetString() : null);
+                    ClientAuthenticated?.Invoke(deviceName, remoteIp.ToString());
                 }
                 return;
             }
@@ -532,23 +689,41 @@ internal sealed class RemoteServer : IDisposable
     {
         var buffer = new byte[4096];
         int total = 0;
-        while (total < buffer.Length)
+        try
         {
-            int read = await stream.ReadAsync(buffer.AsMemory(total), ct);
-            if (read == 0) return null;
-            total += read;
-            string headerText = Encoding.ASCII.GetString(buffer, 0, total);
-            int idx = headerText.IndexOf("\r\n\r\n", StringComparison.Ordinal);
-            if (idx >= 0)
+            while (total < buffer.Length)
             {
-                foreach (var line in headerText[..idx].Split("\r\n"))
+                int read = await stream.ReadAsync(buffer.AsMemory(total), ct);
+                if (read == 0) return null;
+                total += read;
+                string headerText = Encoding.ASCII.GetString(buffer, 0, total);
+                int idx = headerText.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                if (idx >= 0)
                 {
-                    if (line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase))
-                        return line.Split(':', 2)[1].Trim();
+                    string[] lines = headerText[..idx].Split("\r\n");
+                    if (lines.Length == 0 || !lines[0].StartsWith("GET ", StringComparison.Ordinal))
+                        return null;
+
+                    string? wsKey = null;
+                    for (int i = 1; i < lines.Length; i++)
+                    {
+                        string line = lines[i];
+                        if (line.StartsWith("Origin:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            byte[] forbidden = Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+                            try { await stream.WriteAsync(forbidden, ct); } catch { /* ignore */ }
+                            return null;
+                        }
+                        if (line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            wsKey = line.Split(':', 2)[1].Trim();
+                        }
+                    }
+                    return wsKey;
                 }
-                return null;
             }
         }
+        catch { /* timeout or disconnect */ }
         return null;
     }
 

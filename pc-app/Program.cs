@@ -5,9 +5,10 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (args.Length == 3 && args[0] == "--test-ports")
+        if (args.Length >= 3 && args[0] == "--test-ports")
         {
-            using var srv = new RemoteServer(int.Parse(args[1]), int.Parse(args[2]), null, testMode: true);
+            string? pin = args.Length >= 4 ? args[3] : null;
+            using var srv = new RemoteServer(int.Parse(args[1]), int.Parse(args[2]), pin, testMode: true);
             srv.Start();
             Thread.Sleep(Timeout.Infinite);
             return;

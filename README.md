@@ -11,7 +11,14 @@ Yerel Wi-Fi ağı üzerinden çalışan, ultra hafif **Windows System Tray** sun
 - **Medya Kontrolü**: Oynat/Duraklat, Önceki/Sonraki, Sessiz, Ses +/- (telefonun fiziksel ses tuşları da desteklenir).
 - **G-Helper Performans Modu**: ASUS cihazlarda kurulu G-Helper'ın aktif modunu (**Silent / Balanced / Turbo**) gösterir ve tek dokunuşla (`Ctrl+Shift+F5`) mod değiştirir.
 - **PC Açılınca Başlat**: Hem Windows sistem tepsisi menüsünden hem de Android Ayarlar sekmesinden senkronize açılıp kapatılabilir.
-- **Otomatik Keşif & PIN**: UDP üzerinden yerel ağdaki PC'yi otomatik bulur; isteğe bağlı PIN koruması sunar.
+- **Otomatik Keşif & PIN**: UDP üzerinden yerel ağdaki PC'yi otomatik bulur.
+
+## Güvenlik (v1.6.0)
+- **Yalnızca Yerel Ağ (LAN-Only)**: Hem PC sunucusu hem Android istemcisi yalnızca RFC1918 özel ağ (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), link-local (`169.254.0.0/16`, `fe80::/10`), ULA (`fc00::/7`) ve loopback (`127.0.0.1` / `::1`) bağlantıları kabul eder; dış ağ/internet isteklerini anında reddeder.
+- **CSWSH (Tarayıcı) Koruması**: `Origin` başlığı içeren tüm WebSocket yükseltme istekleri `403 Forbidden` ile engellenir; PC tarayıcısındaki kötü amaçlı siteler yerel sunucuya bağlanamaz.
+- **HMAC-SHA256 Challenge-Response PIN**: İlk kurulumda otomatik 6 haneli rastgele PIN üretilir. PIN hiçbir zaman düz metin olarak ağa gönderilmez; rastgele `nonce` üzerinden `HMAC-SHA256` + sabit zamanlı (`FixedTimeEquals`) doğrulama yapılır.
+- **Brute-Force Kilidi**: Aynı IP'den 5 hatalı PIN denemesinde o IP 60 saniye boyunca kilitlenir.
+- **IP'ye Bağlı UDP Hızlı Yol & Oturum Kontrolü**: UDP token'ları yalnızca doğrulanan istemcinin IP'sinden kabul edilir, eşzamanlı bağlantı sayısı sınırlandırılır (maks. 4), sistem tepsisinden `"Tüm Bağlantıları Kes"` yapılabilir ve Android'de `allowBackup="false"` uygulanır.
 
 ## Kurulum
 Hazır derlenmiş dosyaları [GitHub Releases](https://github.com/CanOruckahya/pc-remote/releases) sayfasından indirebilirsiniz:

@@ -45,6 +45,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import javax.net.SocketFactory
 import kotlin.concurrent.thread
 
@@ -74,6 +76,7 @@ class MainActivity : AppCompatActivity() {
     private var currentHost: String? = null
     private var currentPort: Int = 8765
     private var savedPin: String? = null
+    @Volatile private var currentAuthNonce: String = ""
 
     private val pendingMoveX = AtomicInteger(0)
     private val pendingMoveY = AtomicInteger(0)
@@ -1086,34 +1089,102 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isLocalInetAddress(addr: InetAddress): Boolean {
+        if (addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress) return true
+        val bytes = addr.address
+        return bytes.size == 16 && (bytes[0].toInt() and 0xFE) == 0xFC
+    }
+
+    private fun computeHmacHex(pin: String, nonce: String): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(pin.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        val digest = mac.doFinal(nonce.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            sb.append(String.format("%02x", b.toInt() and 0xFF))
+        }
+        return sb.toString()
+    }
+
+    private fun sendAuth(pin: String) {
+        val device = Build.MODEL ?: "Android"
+        sendJson(
+            JSONObject()
+                .put("type", "auth")
+                .put("hmac", computeHmacHex(pin, currentAuthNonce))
+                .put("device", device)
+        )
+    }
+
     private fun connect(host: String, port: Int) {
         udpReady = false
         serverSupportsV12 = false
+        currentAuthNonce = ""
         webSocket?.close(1000, "reconnect")
         currentHost = host
         currentPort = port
         setStatus(false, "Baglaniyor: $host...")
 
-        val req = Request.Builder().url("ws://$host:$port/ws").build()
-        webSocket = client.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                getSharedPreferences("pc_remote", Context.MODE_PRIVATE).edit()
-                    .putString("host", host).putInt("port", port).apply()
-                setStatus(true, "Bagli: $host")
+        thread(name = "LanCheckConnect", isDaemon = true) {
+            val isLocal = try {
+                val resolved = InetAddress.getByName(host)
+                isLocalInetAddress(resolved)
+            } catch (_: Exception) {
+                false
+            }
+            if (!isLocal) {
+                runOnUiThread {
+                    setStatus(false, "Engellendi: Sadece yerel ag (LAN)")
+                    AlertDialog.Builder(this)
+                        .setTitle("Yerel Ag Zorunlu")
+                        .setMessage("PC Remote yalnizca yerel ag (LAN) adreslerine baglanir.\n($host engellendi)")
+                        .setPositiveButton("Tamam", null)
+                        .show()
+                }
+                return@thread
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                try {
-                    val msg = JSONObject(text)
-                    when (msg.optString("type")) {
-                        "auth_required" -> {
-                            if (msg.optBoolean("required")) {
-                                if (!savedPin.isNullOrEmpty()) {
-                                    sendJson(JSONObject().put("type", "auth").put("pin", savedPin))
+            val req = Request.Builder().url("ws://$host:$port/ws").build()
+            webSocket = client.newWebSocket(req, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    getSharedPreferences("pc_remote", Context.MODE_PRIVATE).edit()
+                        .putString("host", host).putInt("port", port).apply()
+                    setStatus(false, "Dogrulaniyor: $host...")
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    try {
+                        val msg = JSONObject(text)
+                        when (msg.optString("type")) {
+                            "auth_required" -> {
+                                currentAuthNonce = msg.optString("nonce", "")
+                                if (msg.optBoolean("required")) {
+                                    val pin = savedPin
+                                    if (!pin.isNullOrEmpty()) {
+                                        sendAuth(pin)
+                                    } else {
+                                        runOnUiThread { showPinDialog(false, null) }
+                                    }
                                 } else {
-                                    runOnUiThread { showPinDialog(false) }
+                                    setStatus(true, "Bagli: $host")
+                                    sendJson(
+                                        JSONObject()
+                                            .put("type", "hello")
+                                            .put("device", Build.MODEL ?: "Android")
+                                    )
+                                    serverSupportsV12 = msg.optString("version", "").isNotEmpty()
+                                    val tok = msg.optLong("udpToken", 0L)
+                                    val uPort = msg.optInt("udpPort", 8766)
+                                    if (tok != 0L) {
+                                        udpToken = tok
+                                        udpPort = uPort
+                                        udpReady = false
+                                        probeUdp(host, uPort, tok)
+                                    }
                                 }
-                            } else {
+                            }
+                            "auth_ok" -> {
+                                setStatus(true, "Bagli: $host")
                                 serverSupportsV12 = msg.optString("version", "").isNotEmpty()
                                 val tok = msg.optLong("udpToken", 0L)
                                 val uPort = msg.optInt("udpPort", 8766)
@@ -1124,94 +1195,104 @@ class MainActivity : AppCompatActivity() {
                                     probeUdp(host, uPort, tok)
                                 }
                             }
-                        }
-                        "auth_ok" -> {
-                            serverSupportsV12 = msg.optString("version", "").isNotEmpty()
-                            val tok = msg.optLong("udpToken", 0L)
-                            val uPort = msg.optInt("udpPort", 8766)
-                            if (tok != 0L) {
-                                udpToken = tok
-                                udpPort = uPort
-                                udpReady = false
-                                probeUdp(host, uPort, tok)
+                            "auth_fail" -> {
+                                val nextNonce = msg.optString("nonce", "")
+                                if (nextNonce.isNotEmpty()) currentAuthNonce = nextNonce
+                                val remaining = msg.optInt("remaining", -1)
+                                savedPin = null
+                                getSharedPreferences("pc_remote", Context.MODE_PRIVATE).edit()
+                                    .remove("pin").apply()
+                                val hintMsg = if (remaining > 0) {
+                                    "Hatali PIN! Kalan deneme: $remaining"
+                                } else {
+                                    "Hatali PIN! Tekrar girin"
+                                }
+                                runOnUiThread { showPinDialog(true, hintMsg) }
+                            }
+                            "auth_locked" -> {
+                                val secs = msg.optInt("seconds", 60)
+                                setStatus(false, "Kilitli: $secs sn bekleyin")
+                                runOnUiThread {
+                                    AlertDialog.Builder(this@MainActivity)
+                                        .setTitle("Guvenlik Kilidi")
+                                        .setMessage("Cok fazla hatali PIN denemesi. $secs saniye sonra tekrar deneyin.")
+                                        .setPositiveButton("Tamam", null)
+                                        .show()
+                                }
+                            }
+                            "audio_state" -> {
+                                handleAudioState(msg)
+                            }
+                            "pc_settings" -> {
+                                val enabled = msg.optBoolean("autostart", false)
+                                runOnUiThread { updateAutostartUi(enabled) }
+                            }
+                            "ghelper_state" -> {
+                                val installed = msg.optBoolean("installed", false)
+                                val modeId = msg.optInt("modeId", -1)
+                                val modeName = msg.optString("modeName", "")
+                                runOnUiThread { updateGHelperUi(installed, modeId, modeName) }
+                            }
+                            "brightness_state" -> {
+                                val supported = msg.optBoolean("supported", false)
+                                val level = msg.optInt("level", 50)
+                                runOnUiThread { updateBrightnessUi(supported, level) }
                             }
                         }
-                        "auth_fail" -> {
-                            savedPin = null
-                            runOnUiThread { showPinDialog(true) }
-                        }
-                        "audio_state" -> {
-                            handleAudioState(msg)
-                        }
-                        "pc_settings" -> {
-                            val enabled = msg.optBoolean("autostart", false)
-                            runOnUiThread { updateAutostartUi(enabled) }
-                        }
-                        "ghelper_state" -> {
-                            val installed = msg.optBoolean("installed", false)
-                            val modeId = msg.optInt("modeId", -1)
-                            val modeName = msg.optString("modeName", "")
-                            runOnUiThread { updateGHelperUi(installed, modeId, modeName) }
-                        }
-                        "brightness_state" -> {
-                            val supported = msg.optBoolean("supported", false)
-                            val level = msg.optInt("level", 50)
-                            runOnUiThread { updateBrightnessUi(supported, level) }
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
+                    } catch (_: Exception) {}
+                }
 
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (!isScreenStreaming || bytes.size <= 5 || bytes[0] != 0x10.toByte()) return
-                if (!decodingFrame.compareAndSet(false, true)) return
-                decodeExecutor.execute {
-                    try {
-                        val arr = bytes.toByteArray()
-                        val bmp = BitmapFactory.decodeByteArray(arr, 5, arr.size - 5)
-                        if (bmp != null) {
-                            runOnUiThread {
-                                if (!isScreenStreaming) return@runOnUiThread
-                                if (screenIdleOverlay.visibility != View.GONE) {
-                                    screenIdleOverlay.visibility = View.GONE
-                                }
-                                screenTouchView.updateFrame(bmp)
-                                fpsCounter++
-                                val now = System.currentTimeMillis()
-                                if (now - fpsLastTs >= 1000L) {
-                                    tvScreenFps.text = "$fpsCounter fps"
-                                    fpsCounter = 0
-                                    fpsLastTs = now
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    if (!isScreenStreaming || bytes.size <= 5 || bytes[0] != 0x10.toByte()) return
+                    if (!decodingFrame.compareAndSet(false, true)) return
+                    decodeExecutor.execute {
+                        try {
+                            val arr = bytes.toByteArray()
+                            val bmp = BitmapFactory.decodeByteArray(arr, 5, arr.size - 5)
+                            if (bmp != null) {
+                                runOnUiThread {
+                                    if (!isScreenStreaming) return@runOnUiThread
+                                    if (screenIdleOverlay.visibility != View.GONE) {
+                                        screenIdleOverlay.visibility = View.GONE
+                                    }
+                                    screenTouchView.updateFrame(bmp)
+                                    fpsCounter++
+                                    val now = System.currentTimeMillis()
+                                    if (now - fpsLastTs >= 1000L) {
+                                        tvScreenFps.text = "$fpsCounter fps"
+                                        fpsCounter = 0
+                                        fpsLastTs = now
+                                    }
                                 }
                             }
+                        } catch (_: Exception) {
+                        } finally {
+                            decodingFrame.set(false)
                         }
-                    } catch (_: Exception) {
-                    } finally {
-                        decodingFrame.set(false)
                     }
                 }
-            }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                udpReady = false
-                serverSupportsV12 = false
-                runOnUiThread { stopScreenStream() }
-                setStatus(false, "Baglanti koptu (Dokun)")
-            }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    udpReady = false
+                    serverSupportsV12 = false
+                    runOnUiThread { stopScreenStream() }
+                    setStatus(false, "Baglanti koptu (Dokun)")
+                }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                udpReady = false
-                serverSupportsV12 = false
-                runOnUiThread { stopScreenStream() }
-                setStatus(false, "Baglanamadi (Dokun)")
-            }
-        })
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    udpReady = false
+                    serverSupportsV12 = false
+                    runOnUiThread { stopScreenStream() }
+                    setStatus(false, "Baglanamadi (Dokun)")
+                }
+            })
+        }
     }
 
-    private fun showPinDialog(wrong: Boolean) {
+    private fun showPinDialog(wrong: Boolean, message: String? = null) {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            hint = if (wrong) "Hatali PIN! Tekrar girin" else "PIN kodunu girin"
+            hint = message ?: if (wrong) "Hatali PIN! Tekrar girin" else "PIN kodunu girin"
         }
         AlertDialog.Builder(this)
             .setTitle("PIN Gerekli")
@@ -1220,7 +1301,7 @@ class MainActivity : AppCompatActivity() {
                 val pin = input.text.toString().trim()
                 savedPin = pin
                 getSharedPreferences("pc_remote", Context.MODE_PRIVATE).edit().putString("pin", pin).apply()
-                sendJson(JSONObject().put("type", "auth").put("pin", pin))
+                sendAuth(pin)
             }
             .setNegativeButton("Iptal", null)
             .show()
@@ -1242,6 +1323,7 @@ class MainActivity : AppCompatActivity() {
                     while (System.currentTimeMillis() < deadline) {
                         val resp = DatagramPacket(buf, buf.size)
                         sock.receive(resp)
+                        if (!isLocalInetAddress(resp.address)) continue
                         val json = JSONObject(String(resp.data, 0, resp.length))
                         val ip = resp.address.hostAddress ?: continue
                         val name = json.optString("name", ip)
