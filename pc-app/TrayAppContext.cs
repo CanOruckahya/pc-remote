@@ -49,7 +49,7 @@ internal sealed class TrayAppContext : ApplicationContext
         };
 
         UpdateStatus();
-        _trayIcon.ShowBalloonTip(2500, "PC Remote v1.4.0 Calisiyor",
+        _trayIcon.ShowBalloonTip(2500, "PC Remote v1.5.0 Calisiyor",
             $"IP: {RemoteServer.GetLocalIp()}:8765\nAndroid uygulamasindan baglanabilirsiniz.",
             ToolTipIcon.Info);
     }
@@ -68,14 +68,14 @@ internal sealed class TrayAppContext : ApplicationContext
         }
 
         _statusItem.Text = text;
-        _trayIcon.Text = $"PC Remote v1.4.0 ({ip}:8765) - {count} bagli";
+        _trayIcon.Text = $"PC Remote v1.5.0 ({ip}:8765) - {count} bagli";
     }
 
     private void OnSetPin(object? sender, EventArgs e)
     {
         using var form = new Form
         {
-            Text = "PC Remote v1.4.0 - Ayarlar",
+            Text = "PC Remote v1.5.0 - Ayarlar",
             Icon = _trayIcon.Icon,
             Width = 320,
             Height = 195,

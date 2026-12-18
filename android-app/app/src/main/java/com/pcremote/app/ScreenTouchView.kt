@@ -62,6 +62,12 @@ class ScreenTouchView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun clearFrame() {
+        frameBitmap = null
+        drawRect.setEmpty()
+        invalidate()
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         updateDrawRect()
@@ -97,6 +103,7 @@ class ScreenTouchView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (frameBitmap == null) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 requestUnbufferedDispatch(event)

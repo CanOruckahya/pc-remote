@@ -110,7 +110,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabSettings: Button
 
     private lateinit var screenTouchView: ScreenTouchView
+    private lateinit var screenIdleOverlay: View
     private lateinit var tvScreenHint: TextView
+    private lateinit var btnScreenConnect: Button
+    private lateinit var screenToolbar: View
+    private lateinit var btnScreenDisconnect: Button
     private lateinit var btnScreenFullscreen: Button
     private lateinit var btnScreenRightClick: Button
     private lateinit var btnScreenKeyboard: Button
@@ -119,6 +123,7 @@ class MainActivity : AppCompatActivity() {
     private val decodeExecutor = Executors.newSingleThreadExecutor()
     private val decodingFrame = AtomicBoolean(false)
     private var currentTab = 0
+    @Volatile private var isScreenStreaming = false
     private var isScreenFullscreen = false
     private var fpsCounter = 0
     private var fpsLastTs = 0L
@@ -176,7 +181,11 @@ class MainActivity : AppCompatActivity() {
         tabSettings = findViewById(R.id.tabSettings)
 
         screenTouchView = findViewById(R.id.screenTouchView)
+        screenIdleOverlay = findViewById(R.id.screenIdleOverlay)
         tvScreenHint = findViewById(R.id.tvScreenHint)
+        btnScreenConnect = findViewById(R.id.btnScreenConnect)
+        screenToolbar = findViewById(R.id.screenToolbar)
+        btnScreenDisconnect = findViewById(R.id.btnScreenDisconnect)
         btnScreenFullscreen = findViewById(R.id.btnScreenFullscreen)
         btnScreenRightClick = findViewById(R.id.btnScreenRightClick)
         btnScreenKeyboard = findViewById(R.id.btnScreenKeyboard)
@@ -229,8 +238,7 @@ class MainActivity : AppCompatActivity() {
             currentTab = which
 
             if (prevTab == 1 && which != 1) {
-                if (isConnected) sendJson(JSONObject().put("type", "screen_stop"))
-                if (isScreenFullscreen) setScreenFullscreen(false)
+                stopScreenStream()
             }
 
             viewTouchpad.visibility = if (which == 0) View.VISIBLE else View.GONE
@@ -249,9 +257,7 @@ class MainActivity : AppCompatActivity() {
                     btn.setTextColor(Color.parseColor("#94A3B8"))
                 }
             }
-            if (which == 1) {
-                if (isConnected) startScreenStream()
-            } else if (which == 2) {
+            if (which == 2) {
                 etKeyboard.requestFocus()
                 val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
                 imm.showSoftInput(etKeyboard, InputMethodManager.SHOW_IMPLICIT)
@@ -275,14 +281,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startScreenStream() {
+        if (!isConnected) {
+            screenIdleOverlay.visibility = View.VISIBLE
+            btnScreenConnect.visibility = View.VISIBLE
+            tvScreenHint.text = "Once PC'ye baglanin."
+            return
+        }
         if (!serverSupportsV12) {
-            tvScreenHint.visibility = View.VISIBLE
+            screenIdleOverlay.visibility = View.VISIBLE
+            btnScreenConnect.visibility = View.VISIBLE
             tvScreenHint.text = "PC'deki PcRemote.exe eski surum!\nSaat yanindan eski uygulamayi kapatip\nyeni PcRemote.exe'yi calistirin."
             return
         }
-        tvScreenHint.text = "Ekran yukleniyor...\nDokun: Sol Tik • Basili tut: Sag Tik\nSurukle: Tasima • 2 parmak: Scroll"
+        isScreenStreaming = true
+        screenIdleOverlay.visibility = View.VISIBLE
+        btnScreenConnect.visibility = View.GONE
+        tvScreenHint.text = "Ekrana baglaniliyor..."
+        screenToolbar.visibility = View.VISIBLE
         fpsCounter = 0
         fpsLastTs = System.currentTimeMillis()
+        tvScreenFps.text = "-- fps"
         sendJson(
             JSONObject()
                 .put("type", "screen_start")
@@ -290,6 +308,21 @@ class MainActivity : AppCompatActivity() {
                 .put("quality", 55)
                 .put("fps", 25)
         )
+    }
+
+    private fun stopScreenStream() {
+        val wasStreaming = isScreenStreaming
+        isScreenStreaming = false
+        if (wasStreaming && isConnected) {
+            sendJson(JSONObject().put("type", "screen_stop"))
+        }
+        screenTouchView.clearFrame()
+        screenToolbar.visibility = View.GONE
+        screenIdleOverlay.visibility = View.VISIBLE
+        btnScreenConnect.visibility = View.VISIBLE
+        tvScreenHint.text = "Ekran yansitma kapali (kaynak tuketmez)\nDokun: Sol Tik • Basili tut: Sag Tik\nSurukle: Tasima • 2 parmak: Scroll"
+        tvScreenFps.text = "-- fps"
+        if (isScreenFullscreen) setScreenFullscreen(false)
     }
 
     private fun setScreenFullscreen(fullscreen: Boolean) {
@@ -343,6 +376,14 @@ class MainActivity : AppCompatActivity() {
 
         screenTouchView.onRightClickModeConsumed = {
             btnScreenRightClick.backgroundTintList = null
+        }
+
+        btnScreenConnect.setOnClickListener {
+            startScreenStream()
+        }
+
+        btnScreenDisconnect.setOnClickListener {
+            stopScreenStream()
         }
 
         btnScreenFullscreen.setOnClickListener {
@@ -455,17 +496,14 @@ class MainActivity : AppCompatActivity() {
             sendJson(JSONObject().put("type", "set_autostart").put("enabled", !pcAutostartEnabled))
         }
 
-        btnMediaGHelper.setOnClickListener {
+        fun cycleGHelper() {
+            btnTopGHelper.text = "⚡ ..."
             sendJson(JSONObject().put("type", "cycle_ghelper_mode"))
         }
 
-        btnSettingsGHelper.setOnClickListener {
-            sendJson(JSONObject().put("type", "cycle_ghelper_mode"))
-        }
-
-        btnTopGHelper.setOnClickListener {
-            sendJson(JSONObject().put("type", "cycle_ghelper_mode"))
-        }
+        btnMediaGHelper.setOnClickListener { cycleGHelper() }
+        btnSettingsGHelper.setOnClickListener { cycleGHelper() }
+        btnTopGHelper.setOnClickListener { cycleGHelper() }
 
         btnMediaAudioOutput.setOnClickListener {
             showAudioOutputDialog()
@@ -1085,9 +1123,6 @@ class MainActivity : AppCompatActivity() {
                                     udpReady = false
                                     probeUdp(host, uPort, tok)
                                 }
-                                if (currentTab == 1) {
-                                    runOnUiThread { startScreenStream() }
-                                }
                             }
                         }
                         "auth_ok" -> {
@@ -1099,9 +1134,6 @@ class MainActivity : AppCompatActivity() {
                                 udpPort = uPort
                                 udpReady = false
                                 probeUdp(host, uPort, tok)
-                            }
-                            if (currentTab == 1) {
-                                runOnUiThread { startScreenStream() }
                             }
                         }
                         "auth_fail" -> {
@@ -1131,7 +1163,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (bytes.size <= 5 || bytes[0] != 0x10.toByte()) return
+                if (!isScreenStreaming || bytes.size <= 5 || bytes[0] != 0x10.toByte()) return
                 if (!decodingFrame.compareAndSet(false, true)) return
                 decodeExecutor.execute {
                     try {
@@ -1139,8 +1171,9 @@ class MainActivity : AppCompatActivity() {
                         val bmp = BitmapFactory.decodeByteArray(arr, 5, arr.size - 5)
                         if (bmp != null) {
                             runOnUiThread {
-                                if (tvScreenHint.visibility != View.GONE) {
-                                    tvScreenHint.visibility = View.GONE
+                                if (!isScreenStreaming) return@runOnUiThread
+                                if (screenIdleOverlay.visibility != View.GONE) {
+                                    screenIdleOverlay.visibility = View.GONE
                                 }
                                 screenTouchView.updateFrame(bmp)
                                 fpsCounter++
@@ -1162,12 +1195,14 @@ class MainActivity : AppCompatActivity() {
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 udpReady = false
                 serverSupportsV12 = false
+                runOnUiThread { stopScreenStream() }
                 setStatus(false, "Baglanti koptu (Dokun)")
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 udpReady = false
                 serverSupportsV12 = false
+                runOnUiThread { stopScreenStream() }
                 setStatus(false, "Baglanamadi (Dokun)")
             }
         })
@@ -1317,16 +1352,11 @@ class MainActivity : AppCompatActivity() {
             }
             if (wifiLock?.isHeld == false) wifiLock?.acquire()
         } catch (_: Exception) {}
-        if (currentTab == 1 && isConnected) {
-            startScreenStream()
-        }
     }
 
     override fun onPause() {
         super.onPause()
-        if (currentTab == 1 && isConnected) {
-            sendJson(JSONObject().put("type", "screen_stop"))
-        }
+        stopScreenStream()
         try {
             if (wifiLock?.isHeld == true) wifiLock?.release()
         } catch (_: Exception) {}

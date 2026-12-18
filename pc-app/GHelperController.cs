@@ -6,10 +6,11 @@ internal sealed record GHelperState(bool Installed, int ModeId, string ModeName)
 
 internal static class GHelperController
 {
-    private static string ConfigPath => Path.Combine(
+    private static string ConfigDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "GHelper",
-        "config.json");
+        "GHelper");
+
+    private static string ConfigPath => Path.Combine(ConfigDir, "config.json");
 
     public static GHelperState GetState()
     {
@@ -45,6 +46,63 @@ internal static class GHelperController
         catch
         {
             return new GHelperState(false, -1, "");
+        }
+    }
+
+    public static IDisposable? WatchChanges(Action<GHelperState> onChanged)
+    {
+        try
+        {
+            if (!Directory.Exists(ConfigDir)) return null;
+
+            var gate = new object();
+            int lastModeId = GetState().ModeId;
+            CancellationTokenSource? debounceCts = null;
+
+            void TriggerRead()
+            {
+                CancellationToken ct;
+                lock (gate)
+                {
+                    debounceCts?.Cancel();
+                    debounceCts?.Dispose();
+                    debounceCts = new CancellationTokenSource();
+                    ct = debounceCts.Token;
+                }
+
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(60, ct);
+                        var state = GetState();
+                        if (!state.Installed) return;
+                        bool changed;
+                        lock (gate)
+                        {
+                            changed = state.ModeId != lastModeId;
+                            if (changed) lastModeId = state.ModeId;
+                        }
+                        if (changed) onChanged(state);
+                    }
+                    catch (OperationCanceledException) { }
+                    catch { /* ignore */ }
+                }, ct);
+            }
+
+            var watcher = new FileSystemWatcher(ConfigDir, "config.json")
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+                EnableRaisingEvents = true
+            };
+            watcher.Changed += (_, _) => TriggerRead();
+            watcher.Created += (_, _) => TriggerRead();
+            watcher.Renamed += (_, _) => TriggerRead();
+            return watcher;
+        }
+        catch
+        {
+            return null;
         }
     }
 

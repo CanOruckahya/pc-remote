@@ -16,9 +16,11 @@ internal sealed class RemoteServer : IDisposable
     private readonly bool _testMode;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<uint, byte> _udpTokens = new();
+    private readonly ConcurrentDictionary<uint, Func<string, Task>> _authenticatedSenders = new();
     private readonly CursorSmoother _smoother = new();
     private TcpListener? _tcpListener;
     private UdpClient? _udpDiscovery;
+    private IDisposable? _ghelperWatcher;
     private int _clientCount;
 
     public string? Pin { get; set; }
@@ -42,6 +44,21 @@ internal sealed class RemoteServer : IDisposable
 
         _udpDiscovery = new UdpClient(_discoveryPort);
         _ = Task.Run(() => DiscoveryLoopAsync(_cts.Token));
+
+        _ghelperWatcher = GHelperController.WatchChanges(BroadcastGHelperState);
+    }
+
+    private void BroadcastGHelperState(GHelperState state)
+    {
+        string json = JsonSerializer.Serialize(new
+        {
+            type = "ghelper_state",
+            installed = state.Installed,
+            modeId = state.ModeId,
+            modeName = state.ModeName
+        });
+        foreach (var sender in _authenticatedSenders.Values)
+            _ = sender(json);
     }
 
     public static string GetLocalIp()
@@ -155,17 +172,18 @@ internal sealed class RemoteServer : IDisposable
                 if (authenticated)
                 {
                     _udpTokens[udpToken] = 1;
+                    _authenticatedSenders[udpToken] = text => SendWsTextAsync(stream, writeLock, text, ct);
                     await SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
                     {
                         type = "auth_required",
                         required = false,
-                        version = "1.4.0",
+                        version = "1.5.0",
                         udpToken,
                         udpPort = _discoveryPort
                     }), ct);
-                    await SendAudioStateAsync(stream, writeLock, ct);
-                    await SendPcSettingsAsync(stream, writeLock, ct);
                     await SendGHelperStateAsync(stream, writeLock, ct);
+                    await SendAudioStateAsync(stream, writeLock, ct);
+                    _ = Task.Run(() => SendPcSettingsAsync(stream, writeLock, ct), ct);
                     _ = Task.Run(() => SendBrightnessStateAsync(stream, writeLock, ct), ct);
                 }
                 else
@@ -222,6 +240,7 @@ internal sealed class RemoteServer : IDisposable
             }
             finally
             {
+                _authenticatedSenders.TryRemove(udpToken, out _);
                 _udpTokens.TryRemove(udpToken, out _);
                 Interlocked.Decrement(ref _clientCount);
                 ClientsChanged?.Invoke();
@@ -311,16 +330,17 @@ internal sealed class RemoteServer : IDisposable
                     {
                         authenticated = true;
                         _udpTokens[udpToken] = 1;
+                        _authenticatedSenders[udpToken] = text => SendWsTextAsync(stream, writeLock, text, ct);
                         _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
                         {
                             type = "auth_ok",
-                            version = "1.4.0",
+                            version = "1.5.0",
                             udpToken,
                             udpPort = _discoveryPort
                         }), ct);
-                        _ = SendAudioStateAsync(stream, writeLock, ct);
-                        _ = SendPcSettingsAsync(stream, writeLock, ct);
                         _ = SendGHelperStateAsync(stream, writeLock, ct);
+                        _ = SendAudioStateAsync(stream, writeLock, ct);
+                        _ = Task.Run(() => SendPcSettingsAsync(stream, writeLock, ct), ct);
                         _ = Task.Run(() => SendBrightnessStateAsync(stream, writeLock, ct), ct);
                     }
                     else
@@ -420,10 +440,20 @@ internal sealed class RemoteServer : IDisposable
                     break;
 
                 case "cycle_ghelper_mode":
+                    int beforeId = GHelperController.GetState().ModeId;
                     GHelperController.CycleMode();
                     _ = Task.Run(async () =>
                     {
-                        await Task.Delay(350, ct);
+                        for (int i = 0; i < 18; i++)
+                        {
+                            await Task.Delay(80, ct);
+                            var st = GHelperController.GetState();
+                            if (st.ModeId != beforeId)
+                            {
+                                await SendGHelperStateAsync(stream, writeLock, ct);
+                                return;
+                            }
+                        }
                         await SendGHelperStateAsync(stream, writeLock, ct);
                     }, ct);
                     break;
@@ -616,6 +646,7 @@ internal sealed class RemoteServer : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
+        _ghelperWatcher?.Dispose();
         _tcpListener?.Stop();
         _udpDiscovery?.Dispose();
         _smoother.Dispose();
