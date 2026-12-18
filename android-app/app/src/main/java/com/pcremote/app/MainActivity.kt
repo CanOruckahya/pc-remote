@@ -133,9 +133,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnMediaGHelper: Button
     private lateinit var cardGHelper: View
     private lateinit var btnSettingsGHelper: Button
+    private lateinit var btnTopBrightness: Button
+    private lateinit var barMediaBrightness: View
+    private lateinit var btnBrightDown: Button
+    private lateinit var btnBrightUp: Button
+    private lateinit var seekBrightness: SeekBar
+    private lateinit var tvBrightness: TextView
 
     private var pcAutostartEnabled = false
     @Volatile private var serverSupportsV12 = false
+    private var currentBrightness = 50
+    private var brightnessSupported = false
+    @Volatile private var isUserDraggingBrightness = false
+    private var lastBrightSentMs = 0L
     private var audioDevices: List<AudioDevice> = emptyList()
     @Volatile private var isUserDraggingVolume = false
     private var lastVolSentMs = 0L
@@ -181,6 +191,12 @@ class MainActivity : AppCompatActivity() {
         btnMediaGHelper = findViewById(R.id.btnMediaGHelper)
         cardGHelper = findViewById(R.id.cardGHelper)
         btnSettingsGHelper = findViewById(R.id.btnSettingsGHelper)
+        btnTopBrightness = findViewById(R.id.btnTopBrightness)
+        barMediaBrightness = findViewById(R.id.barMediaBrightness)
+        btnBrightDown = findViewById(R.id.btnBrightDown)
+        btnBrightUp = findViewById(R.id.btnBrightUp)
+        seekBrightness = findViewById(R.id.seekBrightness)
+        tvBrightness = findViewById(R.id.tvBrightness)
 
         val prefs = getSharedPreferences("pc_remote", Context.MODE_PRIVATE)
         currentHost = prefs.getString("host", null)
@@ -194,6 +210,7 @@ class MainActivity : AppCompatActivity() {
         setupVolumeBar()
         setupKeyboard()
         setupMedia()
+        setupBrightness()
         setupSettings(savedSens, prefs)
         startInputSender()
 
@@ -241,7 +258,9 @@ class MainActivity : AppCompatActivity() {
             } else if ((which == 3 || which == 4) && isConnected) {
                 sendJson(JSONObject().put("type", "get_audio"))
                 sendJson(JSONObject().put("type", "get_ghelper"))
-                if (which == 4) {
+                if (which == 3) {
+                    sendJson(JSONObject().put("type", "get_brightness"))
+                } else {
                     sendJson(JSONObject().put("type", "get_pc_settings"))
                 }
             }
@@ -450,6 +469,160 @@ class MainActivity : AppCompatActivity() {
 
         btnMediaAudioOutput.setOnClickListener {
             showAudioOutputDialog()
+        }
+    }
+
+    private fun setupBrightness() {
+        btnBrightDown.setOnClickListener {
+            sendJson(JSONObject().put("type", "step_brightness").put("delta", -10))
+        }
+        btnBrightUp.setOnClickListener {
+            sendJson(JSONObject().put("type", "step_brightness").put("delta", 10))
+        }
+        btnTopBrightness.setOnClickListener {
+            showBrightnessDialog()
+        }
+
+        seekBrightness.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                currentBrightness = progress
+                tvBrightness.text = "$progress%"
+                btnTopBrightness.text = "☀ $progress%"
+                val now = System.currentTimeMillis()
+                if (now - lastBrightSentMs >= 60L) {
+                    lastBrightSentMs = now
+                    sendJson(JSONObject().put("type", "set_brightness").put("level", progress))
+                }
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar?) {
+                isUserDraggingBrightness = true
+            }
+
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                isUserDraggingBrightness = false
+                if (sb != null) {
+                    currentBrightness = sb.progress
+                    tvBrightness.text = "${sb.progress}%"
+                    btnTopBrightness.text = "☀ ${sb.progress}%"
+                    sendJson(JSONObject().put("type", "set_brightness").put("level", sb.progress))
+                }
+            }
+        })
+    }
+
+    private fun showBrightnessDialog() {
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, (8 * density).toInt())
+        }
+
+        val tvVal = TextView(this).apply {
+            text = "Parlaklik: $currentBrightness%"
+            textSize = 15f
+            setPadding(0, 0, 0, (10 * density).toInt())
+        }
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+
+        val sb = SeekBar(this).apply {
+            max = 100
+            progress = currentBrightness
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val btnMinus = Button(this).apply {
+            text = "-10%"
+            isAllCaps = false
+            setOnClickListener {
+                val v = (sb.progress - 10).coerceIn(0, 100)
+                sb.progress = v
+                tvVal.text = "Parlaklik: $v%"
+                sendJson(JSONObject().put("type", "set_brightness").put("level", v))
+            }
+        }
+        val btnPlus = Button(this).apply {
+            text = "+10%"
+            isAllCaps = false
+            setOnClickListener {
+                val v = (sb.progress + 10).coerceIn(0, 100)
+                sb.progress = v
+                tvVal.text = "Parlaklik: $v%"
+                sendJson(JSONObject().put("type", "set_brightness").put("level", v))
+            }
+        }
+
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                tvVal.text = "Parlaklik: $progress%"
+                val now = System.currentTimeMillis()
+                if (now - lastBrightSentMs >= 60L) {
+                    lastBrightSentMs = now
+                    sendJson(JSONObject().put("type", "set_brightness").put("level", progress))
+                }
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) { isUserDraggingBrightness = true }
+            override fun onStopTrackingTouch(s: SeekBar?) {
+                isUserDraggingBrightness = false
+                if (s != null) {
+                    sendJson(JSONObject().put("type", "set_brightness").put("level", s.progress))
+                }
+            }
+        })
+
+        row.addView(btnMinus)
+        row.addView(sb)
+        row.addView(btnPlus)
+
+        val presets = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, (12 * density).toInt(), 0, 0)
+        }
+        listOf("Gece 15%" to 15, "Orta 50%" to 50, "Tam 100%" to 100).forEach { (label, level) ->
+            val pBtn = Button(this).apply {
+                text = label
+                isAllCaps = false
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    sb.progress = level
+                    tvVal.text = "Parlaklik: $level%"
+                    sendJson(JSONObject().put("type", "set_brightness").put("level", level))
+                }
+            }
+            presets.addView(pBtn)
+        }
+
+        root.addView(tvVal)
+        root.addView(row)
+        root.addView(presets)
+
+        AlertDialog.Builder(this)
+            .setTitle("Ekran Parlakligi")
+            .setView(root)
+            .setPositiveButton("Kapat", null)
+            .show()
+    }
+
+    private fun updateBrightnessUi(supported: Boolean, level: Int) {
+        brightnessSupported = supported
+        val vis = if (supported) View.VISIBLE else View.GONE
+        btnTopBrightness.visibility = vis
+        barMediaBrightness.visibility = vis
+        if (!supported) return
+
+        val clamped = level.coerceIn(0, 100)
+        currentBrightness = clamped
+        btnTopBrightness.text = "☀ $clamped%"
+        if (!isUserDraggingBrightness) {
+            seekBrightness.progress = clamped
+            tvBrightness.text = "$clamped%"
         }
     }
 
@@ -947,6 +1120,11 @@ class MainActivity : AppCompatActivity() {
                             val modeId = msg.optInt("modeId", -1)
                             val modeName = msg.optString("modeName", "")
                             runOnUiThread { updateGHelperUi(installed, modeId, modeName) }
+                        }
+                        "brightness_state" -> {
+                            val supported = msg.optBoolean("supported", false)
+                            val level = msg.optInt("level", 50)
+                            runOnUiThread { updateBrightnessUi(supported, level) }
                         }
                     }
                 } catch (_: Exception) {}

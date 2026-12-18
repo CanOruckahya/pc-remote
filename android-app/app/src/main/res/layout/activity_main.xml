@@ -62,6 +62,20 @@
             android:textSize="12sp"
             android:textStyle="bold"
             android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btnTopBrightness"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/pill_bg"
+            android:minWidth="0dp"
+            android:paddingHorizontal="10dp"
+            android:text="☀ --%"
+            android:textAllCaps="false"
+            android:textColor="@color/text"
+            android:textSize="12sp"
+            android:visibility="gone" />
     </LinearLayout>
 
     <!-- TOUCHPAD VIEW -->
@@ -513,6 +527,61 @@
                 android:textAllCaps="false"
                 android:textColor="@color/text"
                 android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- Brightness bar in Media -->
+        <LinearLayout
+            android:id="@+id/barMediaBrightness"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/panel_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="6dp"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/btnBrightDown"
+                android:layout_width="36dp"
+                android:layout_height="34dp"
+                android:background="@drawable/btn_bg"
+                android:minWidth="0dp"
+                android:text="-"
+                android:textColor="@color/text"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <SeekBar
+                android:id="@+id/seekBrightness"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:max="100"
+                android:progress="50" />
+
+            <Button
+                android:id="@+id/btnBrightUp"
+                android:layout_width="36dp"
+                android:layout_height="34dp"
+                android:background="@drawable/btn_bg"
+                android:minWidth="0dp"
+                android:text="+"
+                android:textColor="@color/text"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvBrightness"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:minWidth="38dp"
+                android:text="50%"
+                android:textColor="@color/muted"
+                android:textSize="12sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <LinearLayout

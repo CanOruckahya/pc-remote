@@ -159,13 +159,14 @@ internal sealed class RemoteServer : IDisposable
                     {
                         type = "auth_required",
                         required = false,
-                        version = "1.3.0",
+                        version = "1.4.0",
                         udpToken,
                         udpPort = _discoveryPort
                     }), ct);
                     await SendAudioStateAsync(stream, writeLock, ct);
                     await SendPcSettingsAsync(stream, writeLock, ct);
                     await SendGHelperStateAsync(stream, writeLock, ct);
+                    _ = Task.Run(() => SendBrightnessStateAsync(stream, writeLock, ct), ct);
                 }
                 else
                 {
@@ -276,6 +277,22 @@ internal sealed class RemoteServer : IDisposable
         catch { /* ignore on disconnect */ }
     }
 
+    private static async Task SendBrightnessStateAsync(NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct, BrightnessState? state = null)
+    {
+        try
+        {
+            var s = state ?? BrightnessController.GetState();
+            string json = JsonSerializer.Serialize(new
+            {
+                type = "brightness_state",
+                supported = s.Supported,
+                level = s.Level
+            });
+            await SendWsTextAsync(stream, writeLock, json, ct);
+        }
+        catch { /* ignore on disconnect */ }
+    }
+
     private void HandleMessage(byte[] payload, ref bool authenticated, uint udpToken, NetworkStream stream, SemaphoreSlim writeLock, ScreenStreamer screenStreamer, CancellationToken ct)
     {
         try
@@ -297,13 +314,14 @@ internal sealed class RemoteServer : IDisposable
                         _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
                         {
                             type = "auth_ok",
-                            version = "1.3.0",
+                            version = "1.4.0",
                             udpToken,
                             udpPort = _discoveryPort
                         }), ct);
                         _ = SendAudioStateAsync(stream, writeLock, ct);
                         _ = SendPcSettingsAsync(stream, writeLock, ct);
                         _ = SendGHelperStateAsync(stream, writeLock, ct);
+                        _ = Task.Run(() => SendBrightnessStateAsync(stream, writeLock, ct), ct);
                     }
                     else
                     {
@@ -451,6 +469,28 @@ internal sealed class RemoteServer : IDisposable
                             WinInput.MouseButton("left", "click");
                             WinInput.MouseButton("left", "click");
                             break;
+                    }
+                    break;
+
+                case "get_brightness":
+                    _ = Task.Run(() => SendBrightnessStateAsync(stream, writeLock, ct), ct);
+                    break;
+
+                case "set_brightness":
+                    if (root.TryGetProperty("level", out var bLvlP))
+                    {
+                        BrightnessController.SetBrightness(
+                            bLvlP.GetInt32(),
+                            st => _ = SendBrightnessStateAsync(stream, writeLock, ct, st));
+                    }
+                    break;
+
+                case "step_brightness":
+                    if (root.TryGetProperty("delta", out var bDelP))
+                    {
+                        BrightnessController.StepBrightness(
+                            bDelP.GetInt32(),
+                            st => _ = SendBrightnessStateAsync(stream, writeLock, ct, st));
                     }
                     break;
             }
