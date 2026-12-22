@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -271,7 +272,7 @@ internal sealed class RemoteServer : IDisposable
                     {
                         type = "auth_required",
                         required = false,
-                        version = "1.6.0",
+                        version = "1.7.0",
                         udpToken,
                         udpPort = _discoveryPort
                     }), ct);
@@ -287,7 +288,7 @@ internal sealed class RemoteServer : IDisposable
                         type = "auth_required",
                         required = true,
                         nonce = authNonce,
-                        version = "1.6.0"
+                        version = "1.7.0"
                     }), ct);
                 }
 
@@ -362,14 +363,98 @@ internal sealed class RemoteServer : IDisposable
         catch { /* ignore on disconnect */ }
     }
 
+    private sealed record WolAdapterInfo(string Name, string Mac, string BroadcastIp, bool IsActive, bool IsUp);
+
+    private static List<WolAdapterInfo> GetWolAdapters()
+    {
+        var list = new List<WolAdapterInfo>();
+        string activeIp = GetLocalIp();
+        try
+        {
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.NetworkInterfaceType is not (NetworkInterfaceType.Ethernet or NetworkInterfaceType.Wireless80211))
+                    continue;
+
+                string name = ni.Name;
+                string desc = ni.Description;
+                if (name.Contains("Local Area Connection*", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("-WFP ", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("-Npcap", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("-QoS ", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("-VirtualBox", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("LightWeight Filter", StringComparison.OrdinalIgnoreCase)
+                    || desc.Contains("Filter", StringComparison.OrdinalIgnoreCase)
+                    || desc.Contains("Npcap", StringComparison.OrdinalIgnoreCase)
+                    || desc.Contains("Scheduler", StringComparison.OrdinalIgnoreCase)
+                    || desc.Contains("VirtualBox", StringComparison.OrdinalIgnoreCase)
+                    || desc.Contains("Wi-Fi Direct", StringComparison.OrdinalIgnoreCase)
+                    || desc.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase)
+                    || desc.Contains("WAN Miniport", StringComparison.OrdinalIgnoreCase)
+                    || desc.Contains("Kernel Debug", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                byte[] macBytes = ni.GetPhysicalAddress().GetAddressBytes();
+                if (macBytes.Length != 6 || macBytes.All(b => b == 0))
+                    continue;
+
+                string mac = string.Join(":", macBytes.Select(b => b.ToString("X2")));
+                string broadcast = "255.255.255.255";
+                bool isActive = false;
+
+                try
+                {
+                    foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+                    {
+                        if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                        if (ua.Address.ToString() == activeIp) isActive = true;
+
+                        if (ua.IPv4Mask != null)
+                        {
+                            byte[] maskBytes = ua.IPv4Mask.GetAddressBytes();
+                            if (maskBytes.Length == 4 && maskBytes.Any(b => b != 0))
+                            {
+                                byte[] ipBytes = ua.Address.GetAddressBytes();
+                                var bcast = new byte[4];
+                                for (int i = 0; i < 4; i++)
+                                    bcast[i] = (byte)(ipBytes[i] | (byte)~maskBytes[i]);
+                                broadcast = new IPAddress(bcast).ToString();
+                            }
+                        }
+                        if (isActive) break;
+                    }
+                }
+                catch { /* ignore adapter IP property errors */ }
+
+                bool isUp = ni.OperationalStatus == OperationalStatus.Up;
+                list.Add(new WolAdapterInfo(name, mac, broadcast, isActive, isUp));
+            }
+        }
+        catch { /* ignore */ }
+
+        return list
+            .OrderByDescending(a => a.IsActive)
+            .ThenByDescending(a => a.IsUp)
+            .GroupBy(a => a.Mac)
+            .Select(g => g.First())
+            .Take(8)
+            .ToList();
+    }
+
     private static async Task SendPcSettingsAsync(NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct)
     {
         try
         {
+            var adapters = GetWolAdapters();
+            var primary = adapters.FirstOrDefault();
             string json = JsonSerializer.Serialize(new
             {
                 type = "pc_settings",
-                autostart = AutostartHelper.IsEnabled()
+                autostart = AutostartHelper.IsEnabled(),
+                mac = primary?.Mac ?? "",
+                broadcastIp = primary?.BroadcastIp ?? "255.255.255.255",
+                wolAdapters = adapters.Select(a => new { name = a.Name, mac = a.Mac, broadcastIp = a.BroadcastIp })
             });
             await SendWsTextAsync(stream, writeLock, json, ct);
         }
@@ -457,7 +542,7 @@ internal sealed class RemoteServer : IDisposable
                         _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
                         {
                             type = "auth_ok",
-                            version = "1.6.0",
+                            version = "1.7.0",
                             udpToken,
                             udpPort = _discoveryPort
                         }), ct);

@@ -49,6 +49,22 @@
         </LinearLayout>
 
         <Button
+            android:id="@+id/btnTopWol"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/pill_bg"
+            android:backgroundTint="#2563EB"
+            android:minWidth="0dp"
+            android:paddingHorizontal="12dp"
+            android:text="⚡ Uyandir"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <Button
             android:id="@+id/btnTopGHelper"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
@@ -86,6 +102,77 @@
         android:layout_weight="1"
         android:orientation="vertical">
 
+        <!-- Collapsible live typing bar in Pad -->
+        <LinearLayout
+            android:id="@+id/barPadKeyboard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/panel_bg"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/etPadKeyboard"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_weight="1"
+                android:background="@android:color/transparent"
+                android:hint="Yazdiklariniz anlik PC'ye gider..."
+                android:imeOptions="actionSend"
+                android:inputType="text"
+                android:maxLines="1"
+                android:paddingHorizontal="4dp"
+                android:singleLine="true"
+                android:textColor="@color/text"
+                android:textColorHint="@color/muted"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnPadBksp"
+                android:layout_width="36dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/btn_bg"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="⌫"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnPadEnter"
+                android:layout_width="36dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/btn_bg"
+                android:backgroundTint="@color/accent"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="↵"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnPadCloseKb"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/btn_bg"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="✕"
+                android:textAllCaps="false"
+                android:textColor="@color/muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -105,6 +192,20 @@
                 android:lineSpacingExtra="4dp"
                 android:text="1 parmak: Imlec • Dokun: Sol Tik\nCift dokun &amp; surukle: Tasima\n2 parmak dokun: Sag Tik • Kaydir: Scroll"
                 android:textColor="#475569"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnPadKeyboard"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_gravity="top|end"
+                android:layout_margin="10dp"
+                android:background="@drawable/pill_bg"
+                android:minWidth="0dp"
+                android:paddingHorizontal="12dp"
+                android:text="⌨ Klavye"
+                android:textAllCaps="false"
+                android:textColor="@color/text"
                 android:textSize="12sp" />
         </FrameLayout>
 
@@ -812,6 +913,77 @@
                     android:textAllCaps="false"
                     android:textColor="@color/text"
                     android:textSize="14sp" />
+            </LinearLayout>
+
+            <!-- Wake-on-LAN card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/panel_bg"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Wake-on-LAN (PC Uyandir)"
+                    android:textColor="@color/text"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnWolToggle"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/btn_bg"
+                    android:text="✓ Wake-on-LAN: Acik"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tvWolInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="MAC: Otomatik algilanacak"
+                    android:textColor="@color/muted"
+                    android:textSize="12sp" />
+
+                <LinearLayout
+                    android:id="@+id/wolButtonsRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnWolWake"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/btn_bg"
+                        android:backgroundTint="#2563EB"
+                        android:text="⚡ PC'yi Uyandir"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnWolEdit"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/btn_bg"
+                        android:text="MAC Sec / Duzenle"
+                        android:textAllCaps="false"
+                        android:textColor="@color/text"
+                        android:textSize="13sp" />
+                </LinearLayout>
             </LinearLayout>
 
             <!-- Connection card -->

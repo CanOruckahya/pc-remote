@@ -16,6 +16,7 @@ import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -24,6 +25,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
@@ -53,6 +55,7 @@ import kotlin.concurrent.thread
 class MainActivity : AppCompatActivity() {
 
     private data class AudioDevice(val id: String, val name: String, val active: Boolean)
+    private data class WolAdapter(val name: String, val mac: String, val broadcastIp: String)
 
     private class NoDelaySocketFactory : SocketFactory() {
         private val delegate = getDefault()
@@ -101,6 +104,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var topHeader: View
     private lateinit var bottomNav: View
     private lateinit var btnTopGHelper: Button
+    private lateinit var btnTopWol: Button
+    private lateinit var barPadKeyboard: View
+    private lateinit var etPadKeyboard: EditText
+    private lateinit var btnPadKeyboard: Button
+    private lateinit var btnPadBksp: Button
+    private lateinit var btnPadEnter: Button
+    private lateinit var btnPadCloseKb: Button
+    private lateinit var btnWolToggle: Button
+    private lateinit var tvWolInfo: TextView
+    private lateinit var wolButtonsRow: View
+    private lateinit var btnWolWake: Button
+    private lateinit var btnWolEdit: Button
     private lateinit var viewTouchpad: View
     private lateinit var viewScreen: View
     private lateinit var viewKeyboard: View
@@ -149,6 +164,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvBrightness: TextView
 
     private var pcAutostartEnabled = false
+    private var wolEnabled = true
+    private var wolMac = ""
+    private var wolBroadcast = "255.255.255.255"
+    private var wolManual = false
+    private var wolAdapters: List<WolAdapter> = emptyList()
+    private var isPadKeyboardOpen = false
+    private var clearPadPreviewFn: (() -> Unit)? = null
     @Volatile private var serverSupportsV12 = false
     private var currentBrightness = 50
     private var brightnessSupported = false
@@ -167,6 +189,18 @@ class MainActivity : AppCompatActivity() {
         topHeader = findViewById(R.id.topHeader)
         bottomNav = findViewById(R.id.bottomNav)
         btnTopGHelper = findViewById(R.id.btnTopGHelper)
+        btnTopWol = findViewById(R.id.btnTopWol)
+        barPadKeyboard = findViewById(R.id.barPadKeyboard)
+        etPadKeyboard = findViewById(R.id.etPadKeyboard)
+        btnPadKeyboard = findViewById(R.id.btnPadKeyboard)
+        btnPadBksp = findViewById(R.id.btnPadBksp)
+        btnPadEnter = findViewById(R.id.btnPadEnter)
+        btnPadCloseKb = findViewById(R.id.btnPadCloseKb)
+        btnWolToggle = findViewById(R.id.btnWolToggle)
+        tvWolInfo = findViewById(R.id.tvWolInfo)
+        wolButtonsRow = findViewById(R.id.wolButtonsRow)
+        btnWolWake = findViewById(R.id.btnWolWake)
+        btnWolEdit = findViewById(R.id.btnWolEdit)
         statusDot = findViewById(R.id.statusDot)
         tvStatus = findViewById(R.id.tvStatus)
         touchpadView = findViewById(R.id.touchpadView)
@@ -215,15 +249,21 @@ class MainActivity : AppCompatActivity() {
         currentPort = prefs.getInt("port", 8765)
         savedPin = prefs.getString("pin", null)
         val savedSens = prefs.getFloat("sens", 1.6f)
+        wolEnabled = prefs.getBoolean("wol_enabled", true)
+        wolMac = prefs.getString("wol_mac", "") ?: ""
+        wolBroadcast = prefs.getString("wol_broadcast", "255.255.255.255") ?: "255.255.255.255"
+        wolManual = prefs.getBoolean("wol_manual", false)
 
         setupTabs()
         setupTouchpad(savedSens)
+        setupPadKeyboard()
         setupScreenView()
         setupVolumeBar()
         setupKeyboard()
         setupMedia()
         setupBrightness()
         setupSettings(savedSens, prefs)
+        setupWol(prefs)
         startInputSender()
 
         findViewById<View>(R.id.btnConnectBar).setOnClickListener { showConnectDialog() }
@@ -240,6 +280,9 @@ class MainActivity : AppCompatActivity() {
             val prevTab = currentTab
             currentTab = which
 
+            if (prevTab == 0 && which != 0 && isPadKeyboardOpen) {
+                setPadKeyboardOpen(false)
+            }
             if (prevTab == 1 && which != 1) {
                 stopScreenStream()
             }
@@ -795,9 +838,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setupKeyboard() {
+    private fun bindLiveTypingInput(editText: EditText, maxLen: Int): () -> Unit {
         var prevText = ""
-        etKeyboard.addTextChangedListener(object : TextWatcher {
+        val clearSafely = {
+            prevText = ""
+            editText.text.clear()
+        }
+
+        editText.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
@@ -813,33 +861,319 @@ class MainActivity : AppCompatActivity() {
                     sendJson(JSONObject().put("type", "text").put("text", added))
                 }
                 prevText = curr
-                if (curr.length > 60) {
-                    prevText = ""
-                    s?.clear()
+                if (curr.length > maxLen) {
+                    clearSafely()
                 }
             }
         })
 
-        etKeyboard.setOnKeyListener { _, keyCode, event ->
+        editText.setOnKeyListener { _, keyCode, event ->
             if (event.action == KeyEvent.ACTION_DOWN) {
-                if (keyCode == KeyEvent.KEYCODE_DEL && etKeyboard.text.isEmpty()) {
+                if (keyCode == KeyEvent.KEYCODE_DEL && editText.text.isEmpty()) {
                     sendKey("backspace")
                     return@setOnKeyListener true
                 }
                 if (keyCode == KeyEvent.KEYCODE_ENTER) {
                     sendKey("enter")
-                    prevText = ""
-                    etKeyboard.text.clear()
+                    clearSafely()
                     return@setOnKeyListener true
                 }
             }
             false
         }
 
+        editText.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_SEND ||
+                actionId == EditorInfo.IME_ACTION_DONE ||
+                (actionId == EditorInfo.IME_NULL && event?.action == KeyEvent.ACTION_DOWN)
+            ) {
+                sendKey("enter")
+                clearSafely()
+                true
+            } else {
+                false
+            }
+        }
+
+        return clearSafely
+    }
+
+    private fun setPadKeyboardOpen(open: Boolean) {
+        isPadKeyboardOpen = open
+        barPadKeyboard.visibility = if (open) View.VISIBLE else View.GONE
+        if (open) {
+            btnPadKeyboard.backgroundTintList =
+                android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
+            btnPadKeyboard.setTextColor(Color.WHITE)
+            etPadKeyboard.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(etPadKeyboard, InputMethodManager.SHOW_IMPLICIT)
+        } else {
+            btnPadKeyboard.backgroundTintList = null
+            btnPadKeyboard.setTextColor(Color.parseColor("#F1F5F9"))
+            clearPadPreviewFn?.invoke()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.hideSoftInputFromWindow(etPadKeyboard.windowToken, 0)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupPadKeyboard() {
+        clearPadPreviewFn = bindLiveTypingInput(etPadKeyboard, 120)
+
+        btnPadKeyboard.setOnClickListener {
+            setPadKeyboardOpen(!isPadKeyboardOpen)
+        }
+        btnPadCloseKb.setOnClickListener {
+            setPadKeyboardOpen(false)
+        }
+        btnPadEnter.setOnClickListener {
+            sendKey("enter")
+            clearPadPreviewFn?.invoke()
+        }
+
+        fun doPadBackspace() {
+            val editable = etPadKeyboard.text
+            if (editable != null && editable.isNotEmpty()) {
+                val sel = etPadKeyboard.selectionStart
+                val idx = if (sel > 0 && sel <= editable.length) sel - 1 else editable.length - 1
+                editable.delete(idx, idx + 1)
+            } else {
+                sendKey("backspace")
+            }
+        }
+
+        var repeating = false
+        val repeatRunnable = object : Runnable {
+            override fun run() {
+                if (repeating) {
+                    doPadBackspace()
+                    mainHandler.postDelayed(this, 85)
+                }
+            }
+        }
+        btnPadBksp.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    repeating = true
+                    doPadBackspace()
+                    mainHandler.postDelayed(repeatRunnable, 340)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    repeating = false
+                    mainHandler.removeCallbacks(repeatRunnable)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun parseMacBytes(mac: String): ByteArray? {
+        val hex = mac.replace(":", "").replace("-", "").replace(" ", "").uppercase()
+        if (hex.length != 12) return null
+        return try {
+            ByteArray(6) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isAllowedWolTarget(addr: InetAddress): Boolean {
+        return addr.hostAddress == "255.255.255.255" || isLocalInetAddress(addr)
+    }
+
+    private fun updateTopWolVisibility() {
+        val show = wolEnabled && !isConnected && parseMacBytes(wolMac) != null
+        btnTopWol.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun updateWolUi() {
+        if (wolEnabled) {
+            btnWolToggle.text = "✓ Wake-on-LAN: Acik"
+            btnWolToggle.backgroundTintList =
+                android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
+            wolButtonsRow.visibility = View.VISIBLE
+        } else {
+            btnWolToggle.text = "Wake-on-LAN: Kapali"
+            btnWolToggle.backgroundTintList = null
+            wolButtonsRow.visibility = View.GONE
+        }
+
+        tvWolInfo.text = if (parseMacBytes(wolMac) != null) {
+            val mode = if (wolManual) "Manuel" else "Otomatik"
+            "MAC: $wolMac ($mode) • Yayın: $wolBroadcast"
+        } else {
+            "MAC: Henuz kayitli degil (PC'ye baglanin veya manuel girin)"
+        }
+        updateTopWolVisibility()
+    }
+
+    private fun setupWol(prefs: android.content.SharedPreferences) {
+        updateWolUi()
+        btnWolToggle.setOnClickListener {
+            wolEnabled = !wolEnabled
+            prefs.edit().putBoolean("wol_enabled", wolEnabled).apply()
+            updateWolUi()
+        }
+        btnWolWake.setOnClickListener { sendWakeOnLan(prefs) }
+        btnTopWol.setOnClickListener { sendWakeOnLan(prefs) }
+        btnWolEdit.setOnClickListener { showWolEditDialog(prefs) }
+    }
+
+    private fun sendWakeOnLan(prefs: android.content.SharedPreferences) {
+        val macBytes = parseMacBytes(wolMac)
+        if (macBytes == null) {
+            showWolEditDialog(prefs)
+            return
+        }
+        val packet = ByteArray(102)
+        for (i in 0 until 6) packet[i] = 0xFF.toByte()
+        for (i in 0 until 16) {
+            System.arraycopy(macBytes, 0, packet, 6 + i * 6, 6)
+        }
+
+        val targetMac = wolMac
+        val configuredBroadcast = wolBroadcast
+        val hostSnapshot = currentHost
+
+        thread(name = "WolSender", isDaemon = true) {
+            val targets = LinkedHashSet<String>()
+            if (configuredBroadcast.isNotBlank()) targets.add(configuredBroadcast.trim())
+            if (!hostSnapshot.isNullOrBlank()) {
+                val parts = hostSnapshot.trim().split(".")
+                if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
+                    targets.add("${parts[0]}.${parts[1]}.${parts[2]}.255")
+                }
+            }
+            targets.add("255.255.255.255")
+
+            var sentAny = false
+            try {
+                DatagramSocket().use { sock ->
+                    sock.broadcast = true
+                    repeat(2) { attempt ->
+                        for (t in targets) {
+                            try {
+                                val addr = InetAddress.getByName(t)
+                                if (!isAllowedWolTarget(addr)) continue
+                                sock.send(DatagramPacket(packet, packet.size, addr, 9))
+                                sock.send(DatagramPacket(packet, packet.size, addr, 7))
+                                sentAny = true
+                            } catch (_: Exception) {}
+                        }
+                        if (attempt == 0) Thread.sleep(30L)
+                    }
+                }
+            } catch (_: Exception) {}
+
+            runOnUiThread {
+                val msg = if (sentAny) {
+                    "⚡ Uyandirma paketi gonderildi ($targetMac)"
+                } else {
+                    "Uyandirma paketi gonderilemedi"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun showWolEditDialog(prefs: android.content.SharedPreferences) {
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, (6 * density).toInt())
+        }
+
+        val etMac = EditText(this).apply {
+            hint = "MAC (orn. AA:BB:CC:DD:EE:FF)"
+            setText(wolMac)
+            isSingleLine = true
+        }
+        val etBcast = EditText(this).apply {
+            hint = "Broadcast IP (orn. 192.168.1.255)"
+            setText(wolBroadcast)
+            isSingleLine = true
+        }
+
+        if (wolAdapters.isNotEmpty()) {
+            val tvList = TextView(this).apply {
+                text = "PC Ag Bagdastiricilari:"
+                textSize = 12f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, 0, 0, (6 * density).toInt())
+            }
+            layout.addView(tvList)
+            wolAdapters.forEach { ad ->
+                val pick = Button(this).apply {
+                    text = "${ad.name}\n${ad.mac} • ${ad.broadcastIp}"
+                    isAllCaps = false
+                    textSize = 12f
+                    setOnClickListener {
+                        etMac.setText(ad.mac)
+                        etBcast.setText(ad.broadcastIp)
+                    }
+                }
+                layout.addView(pick)
+            }
+        }
+
+        layout.addView(etMac)
+        layout.addView(etBcast)
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Wake-on-LAN Ayarlari")
+            .setView(layout)
+            .setPositiveButton("Kaydet", null)
+            .setNegativeButton("Iptal", null)
+
+        if (wolManual) {
+            builder.setNeutralButton("Otomatik Al") { _, _ ->
+                wolManual = false
+                prefs.edit().putBoolean("wol_manual", false).apply()
+                if (isConnected) sendJson(JSONObject().put("type", "get_pc_settings"))
+                updateWolUi()
+            }
+        }
+
+        val dialog = builder.create()
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val rawMac = etMac.text.toString().trim().uppercase()
+            val macBytes = parseMacBytes(rawMac)
+            if (macBytes == null) {
+                etMac.error = "Gecerli MAC girin (AA:BB:CC:DD:EE:FF)"
+                return@setOnClickListener
+            }
+            val formattedMac = macBytes.joinToString(":") { String.format("%02X", it.toInt() and 0xFF) }
+            val rawBcast = etBcast.text.toString().trim().ifEmpty { "255.255.255.255" }
+            wolMac = formattedMac
+            wolBroadcast = rawBcast
+            wolManual = true
+            prefs.edit()
+                .putString("wol_mac", wolMac)
+                .putString("wol_broadcast", wolBroadcast)
+                .putBoolean("wol_manual", true)
+                .apply()
+            updateWolUi()
+            dialog.dismiss()
+        }
+    }
+
+    private fun setupKeyboard() {
+        val clearKeyboardFn = bindLiveTypingInput(etKeyboard, 60)
+
         findViewById<Button>(R.id.keyEsc).setOnClickListener { sendKey("esc") }
         findViewById<Button>(R.id.keyTab).setOnClickListener { sendKey("tab") }
         findViewById<Button>(R.id.keyBksp).setOnClickListener { sendKey("backspace") }
-        findViewById<Button>(R.id.keyEnter).setOnClickListener { sendKey("enter") }
+        findViewById<Button>(R.id.keyEnter).setOnClickListener {
+            sendKey("enter")
+            clearKeyboardFn()
+        }
         findViewById<Button>(R.id.keyWin).setOnClickListener { sendKey("win") }
         findViewById<Button>(R.id.keyAltTab).setOnClickListener { sendKey("tab", listOf("alt")) }
         findViewById<Button>(R.id.keyDel).setOnClickListener { sendKey("delete") }
@@ -1086,6 +1420,7 @@ class MainActivity : AppCompatActivity() {
                 Color.parseColor(if (connected) "#22C55E" else "#EF4444")
             )
             tvStatus.text = text
+            updateTopWolVisibility()
         }
     }
 
@@ -1225,7 +1560,38 @@ class MainActivity : AppCompatActivity() {
                             }
                             "pc_settings" -> {
                                 val enabled = msg.optBoolean("autostart", false)
-                                runOnUiThread { updateAutostartUi(enabled) }
+                                val mac = msg.optString("mac", "").trim()
+                                val bcast = msg.optString("broadcastIp", "255.255.255.255").trim()
+                                val arr = msg.optJSONArray("wolAdapters")
+                                val parsed = mutableListOf<WolAdapter>()
+                                if (arr != null) {
+                                    for (i in 0 until arr.length()) {
+                                        val obj = arr.optJSONObject(i) ?: continue
+                                        val aMac = obj.optString("mac", "").trim()
+                                        if (aMac.isNotEmpty()) {
+                                            parsed.add(
+                                                WolAdapter(
+                                                    name = obj.optString("name", "Ag"),
+                                                    mac = aMac,
+                                                    broadcastIp = obj.optString("broadcastIp", "255.255.255.255")
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                                runOnUiThread {
+                                    updateAutostartUi(enabled)
+                                    if (parsed.isNotEmpty()) wolAdapters = parsed
+                                    if (mac.isNotEmpty() && (wolMac.isEmpty() || !wolManual)) {
+                                        wolMac = mac
+                                        wolBroadcast = bcast.ifEmpty { "255.255.255.255" }
+                                        getSharedPreferences("pc_remote", Context.MODE_PRIVATE).edit()
+                                            .putString("wol_mac", wolMac)
+                                            .putString("wol_broadcast", wolBroadcast)
+                                            .apply()
+                                    }
+                                    updateWolUi()
+                                }
                             }
                             "ghelper_state" -> {
                                 val installed = msg.optBoolean("installed", false)
