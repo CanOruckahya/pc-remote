@@ -1155,7 +1155,7 @@ class MainActivity : AppCompatActivity() {
         val mapping = listOf(
             R.id.launchSteam to "steam",
             R.id.launchDiscord to "discord",
-            R.id.launchSpotify to "spotify",
+            R.id.launchYtMusic to "ytmusic",
             R.id.launchBrowser to "browser",
             R.id.launchYoutube to "youtube",
             R.id.launchExplorer to "explorer",

@@ -8,6 +8,7 @@ internal static class AppLauncher
     {
         ["steam"] = "Steam",
         ["discord"] = "Discord",
+        ["ytmusic"] = "YouTube Music",
         ["spotify"] = "Spotify",
         ["browser"] = "Tarayıcı",
         ["youtube"] = "YouTube",
@@ -55,6 +56,18 @@ internal static class AppLauncher
                     {
                         OpenShellTarget("discord://");
                     }
+                    return (true, label);
+
+                case "ytmusic":
+                    string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                    string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                    StartIfExistsOrUri(
+                        [
+                            Path.Combine(localApp, "Programs", "youtube-music", "YouTube Music.exe"),
+                            Path.Combine(localApp, "youtube-music", "YouTube Music.exe"),
+                            Path.Combine(appData, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar", "YouTube Music.lnk")
+                        ],
+                        "https://music.youtube.com");
                     return (true, label);
 
                 case "spotify":

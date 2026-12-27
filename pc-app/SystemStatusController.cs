@@ -80,7 +80,7 @@ internal static class SystemStatusController
 
     private static readonly HashSet<string> MediaProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Spotify", "vlc", "AppleMusic", "Music.UI", "foobar2000",
+        "YouTube Music", "Spotify", "vlc", "AppleMusic", "Music.UI", "foobar2000",
         "MusicBee", "AIMP", "PotPlayerMini64", "mpv"
     };
 
@@ -210,6 +210,14 @@ internal static class SystemStatusController
 
                 if (MediaProcesses.Contains(procName))
                 {
+                    if (string.Equals(procName, "YouTube Music", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (title.Equals("YouTube Music", StringComparison.OrdinalIgnoreCase))
+                            return true;
+                        bestTitle = title.Replace(" - YouTube Music", "", StringComparison.OrdinalIgnoreCase).Trim();
+                        bestApp = "YT Music";
+                        return false;
+                    }
                     if (string.Equals(procName, "Spotify", StringComparison.OrdinalIgnoreCase))
                     {
                         if (title is "Spotify" or "Spotify Free" or "Spotify Premium" or "Drag")
