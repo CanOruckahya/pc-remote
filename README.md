@@ -7,10 +7,14 @@ Yerel Wi-Fi ağı üzerinden çalışan, ultra hafif **Windows System Tray** sun
 - **Canlı Ekran Yansıtma & Dokunmatik Kontrol (`Ekran` sekmesi)**: PC ekranını canlı JPEG akışı olarak telefona yansıtır; doğrudan ekrana dokunarak tıklama, basılı tutarak sağ tık, sürükleyerek taşıma, 2 parmakla kaydırma ve tam ekran yatay mod sunar.
 - **Canlı Ses Çubuğu & Ses Çıkışı Değiştirme**: Touchpad altında anlık Windows ana ses düzeyi kaydırıcısı ve sessize alma; **Medya** ve **Ayarlar** sekmesinden Windows ses çıkış cihazını (kulaklık, hoparlör, monitör vb.) tek dokunuşla değiştirme.
 - **Ekran Parlaklığı Kontrolü**: Üst çubuktaki hızlı parlaklık rozeti (`☀`) ve **Medya** sekmesindeki parlaklık çubuğu ile DDC/CI (harici monitör) ve WMI (laptop ekranı) parlaklığını anlık ayarlama.
-- **Klavye**: Android klavyesinden Türkçe karakterler dahil anlık yazım + `Esc`, `Tab`, `Win`, `Alt+Tab`, `Ctrl+C/V/Z/A`, `F11` ve yön tuşları.
-- **Medya Kontrolü**: Oynat/Duraklat, Önceki/Sonraki, Sessiz, Ses +/- (telefonun fiziksel ses tuşları da desteklenir).
+- **Klavye & Pano Senkronizasyonu (v1.8.0)**: Android klavyesinden Türkçe karakterler dahil anlık yazım + `Esc`, `Tab`, `Win`, `Alt+Tab`, `Ctrl+C/V/Z/A`, `F11`, yön tuşları ve çift yönlü **Pano Senkronizasyonu** (`PC'ye Yapıştır`, `PC'ye Kopyala`, `PC'den Al`, `Pad` üstünde tek dokunuşla yapıştır).
+- **Kontrol Merkezi — Canlı Durum, Medya, Hızlı Başlatıcı & Güç (v1.8.0)**:
+  - **Canlı Sistem & Şu An Çalan**: Anlık `CPU`, `RAM`, pil yüzdesi ve Spotify/VLC/tarayıcı üzerinde çalan medya başlığını yalnızca `Kontrol` sekmesi açıkken gösterir (boşta %0 CPU).
+  - **Medya Kontrolü**: Oynat/Duraklat, Önceki/Sonraki, Sessiz, Ses +/- (telefonun fiziksel ses tuşları da desteklenir).
+  - **Hızlı Başlatıcı (Mini Stream Deck)**: Steam, Discord, Spotify, Tarayıcı, YouTube, Dosyalar, Görev Yöneticisi, G-Helper ve pencere makroları (`Win+D`, `Win+Shift+S`, Monitör Değiştir, `Alt+F4`).
+  - **Güç & Oturum Menüsü**: Kilitle, Ekran Kapat, Uyku, Yeniden Başlat, Kapat ve iptal edilebilir zamanlı kapatma (`15–120 dk`).
 - **G-Helper Performans Modu**: ASUS cihazlarda kurulu G-Helper'ın aktif modunu (**Silent / Balanced / Turbo**) gösterir ve tek dokunuşla (`Ctrl+Shift+F5`) mod değiştirir.
-- **PC Açılınca Başlat & Wake-on-LAN (v1.7.0)**: Hem Windows sistem tepsisinden hem de Android Ayarlar sekmesinden senkronize açılıp kapatılabilen otomatik başlatma; ayrıca Ayarlar'da açılıp kapatılabilen, PC MAC/broadcast bilgisini otomatik algılayan (bağlantı yokken üst çubukta hızlı **⚡ Uyandır** butonu çıkaran) yerel ağ **Wake-on-LAN** desteği.
+- **PC Açılınca Başlat & Wake-on-LAN**: Hem Windows sistem tepsisinden hem de Android Ayarlar sekmesinden senkronize açılıp kapatılabilen otomatik başlatma; ayrıca Ayarlar'da açılıp kapatılabilen, PC MAC/broadcast bilgisini otomatik algılayan (bağlantı yokken üst çubukta hızlı **⚡ Uyandır** butonu çıkaran) yerel ağ **Wake-on-LAN** desteği.
 - **Otomatik Keşif & PIN**: UDP üzerinden yerel ağdaki PC'yi otomatik bulur.
 
 ## Güvenlik (v1.6.0)

@@ -1,10 +1,13 @@
 package com.pcremote.app
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +16,7 @@ import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -26,6 +30,7 @@ import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
@@ -108,9 +113,28 @@ class MainActivity : AppCompatActivity() {
     private lateinit var barPadKeyboard: View
     private lateinit var etPadKeyboard: EditText
     private lateinit var btnPadKeyboard: Button
+    private lateinit var btnPadPaste: Button
     private lateinit var btnPadBksp: Button
     private lateinit var btnPadEnter: Button
     private lateinit var btnPadCloseKb: Button
+    private lateinit var tvClipPreview: TextView
+    private lateinit var btnClipPasteToPc: Button
+    private lateinit var btnClipSendToPc: Button
+    private lateinit var btnClipGetFromPc: Button
+    private lateinit var tvStatCpu: TextView
+    private lateinit var tvStatRam: TextView
+    private lateinit var tvStatBat: TextView
+    private lateinit var tvNowPlayingTitle: TextView
+    private lateinit var tvNowPlayingApp: TextView
+    private lateinit var barShutdownTimer: View
+    private lateinit var tvShutdownTimer: TextView
+    private lateinit var btnCancelShutdown: Button
+    private lateinit var btnPowerLock: Button
+    private lateinit var btnPowerScreenOff: Button
+    private lateinit var btnPowerSleep: Button
+    private lateinit var btnPowerTimer: Button
+    private lateinit var btnPowerRestart: Button
+    private lateinit var btnPowerShutdown: Button
     private lateinit var btnWolToggle: Button
     private lateinit var tvWolInfo: TextView
     private lateinit var wolButtonsRow: View
@@ -171,6 +195,17 @@ class MainActivity : AppCompatActivity() {
     private var wolAdapters: List<WolAdapter> = emptyList()
     private var isPadKeyboardOpen = false
     private var clearPadPreviewFn: (() -> Unit)? = null
+    private var isPollingSystemStatus = false
+    private val systemStatusPollRunnable = object : Runnable {
+        override fun run() {
+            if (isPollingSystemStatus && isConnected && currentTab == 3) {
+                sendJson(JSONObject().put("type", "get_system_status"))
+                mainHandler.postDelayed(this, 3000L)
+            } else {
+                isPollingSystemStatus = false
+            }
+        }
+    }
     @Volatile private var serverSupportsV12 = false
     private var currentBrightness = 50
     private var brightnessSupported = false
@@ -193,9 +228,28 @@ class MainActivity : AppCompatActivity() {
         barPadKeyboard = findViewById(R.id.barPadKeyboard)
         etPadKeyboard = findViewById(R.id.etPadKeyboard)
         btnPadKeyboard = findViewById(R.id.btnPadKeyboard)
+        btnPadPaste = findViewById(R.id.btnPadPaste)
         btnPadBksp = findViewById(R.id.btnPadBksp)
         btnPadEnter = findViewById(R.id.btnPadEnter)
         btnPadCloseKb = findViewById(R.id.btnPadCloseKb)
+        tvClipPreview = findViewById(R.id.tvClipPreview)
+        btnClipPasteToPc = findViewById(R.id.btnClipPasteToPc)
+        btnClipSendToPc = findViewById(R.id.btnClipSendToPc)
+        btnClipGetFromPc = findViewById(R.id.btnClipGetFromPc)
+        tvStatCpu = findViewById(R.id.tvStatCpu)
+        tvStatRam = findViewById(R.id.tvStatRam)
+        tvStatBat = findViewById(R.id.tvStatBat)
+        tvNowPlayingTitle = findViewById(R.id.tvNowPlayingTitle)
+        tvNowPlayingApp = findViewById(R.id.tvNowPlayingApp)
+        barShutdownTimer = findViewById(R.id.barShutdownTimer)
+        tvShutdownTimer = findViewById(R.id.tvShutdownTimer)
+        btnCancelShutdown = findViewById(R.id.btnCancelShutdown)
+        btnPowerLock = findViewById(R.id.btnPowerLock)
+        btnPowerScreenOff = findViewById(R.id.btnPowerScreenOff)
+        btnPowerSleep = findViewById(R.id.btnPowerSleep)
+        btnPowerTimer = findViewById(R.id.btnPowerTimer)
+        btnPowerRestart = findViewById(R.id.btnPowerRestart)
+        btnPowerShutdown = findViewById(R.id.btnPowerShutdown)
         btnWolToggle = findViewById(R.id.btnWolToggle)
         tvWolInfo = findViewById(R.id.tvWolInfo)
         wolButtonsRow = findViewById(R.id.wolButtonsRow)
@@ -260,10 +314,14 @@ class MainActivity : AppCompatActivity() {
         setupScreenView()
         setupVolumeBar()
         setupKeyboard()
+        setupClipboard()
         setupMedia()
+        setupLauncher()
+        setupPower()
         setupBrightness()
         setupSettings(savedSens, prefs)
         setupWol(prefs)
+        setupBackNavigation()
         startInputSender()
 
         findViewById<View>(R.id.btnConnectBar).setOnClickListener { showConnectDialog() }
@@ -287,22 +345,41 @@ class MainActivity : AppCompatActivity() {
                 stopScreenStream()
             }
 
-            viewTouchpad.visibility = if (which == 0) View.VISIBLE else View.GONE
-            viewScreen.visibility = if (which == 1) View.VISIBLE else View.GONE
-            viewKeyboard.visibility = if (which == 2) View.VISIBLE else View.GONE
-            viewMedia.visibility = if (which == 3) View.VISIBLE else View.GONE
-            viewSettings.visibility = if (which == 4) View.VISIBLE else View.GONE
+            val views = listOf(viewTouchpad, viewScreen, viewKeyboard, viewMedia, viewSettings)
+            views.forEachIndexed { i, v ->
+                if (i == which) {
+                    if (v.visibility != View.VISIBLE) {
+                        v.alpha = 0.86f
+                        v.visibility = View.VISIBLE
+                        v.animate().alpha(1f).setDuration(140L).start()
+                    }
+                } else {
+                    v.animate().cancel()
+                    v.visibility = View.GONE
+                    v.alpha = 1f
+                }
+            }
 
             val tabs = listOf(tabTouchpad, tabScreen, tabKeyboard, tabMedia, tabSettings)
             tabs.forEachIndexed { i, btn ->
+                btn.backgroundTintList = null
                 if (i == which) {
-                    btn.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
+                    btn.setBackgroundResource(R.drawable.tab_active_bg)
                     btn.setTextColor(Color.WHITE)
+                    btn.setTypeface(null, Typeface.BOLD)
                 } else {
-                    btn.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#111622"))
+                    btn.setBackgroundResource(R.drawable.tab_inactive_bg)
                     btn.setTextColor(Color.parseColor("#94A3B8"))
+                    btn.setTypeface(null, Typeface.NORMAL)
                 }
             }
+
+            if (which == 3 && isConnected) {
+                startSystemStatusPolling()
+            } else {
+                stopSystemStatusPolling()
+            }
+
             if (which == 2) {
                 etKeyboard.requestFocus()
                 val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -312,6 +389,8 @@ class MainActivity : AppCompatActivity() {
                 sendJson(JSONObject().put("type", "get_ghelper"))
                 if (which == 3) {
                     sendJson(JSONObject().put("type", "get_brightness"))
+                    sendJson(JSONObject().put("type", "get_system_status"))
+                    sendJson(JSONObject().put("type", "get_power_state"))
                 } else {
                     sendJson(JSONObject().put("type", "get_pc_settings"))
                 }
@@ -736,12 +815,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateAutostartUi(enabled: Boolean) {
         pcAutostartEnabled = enabled
+        btnAutostart.backgroundTintList = null
         if (enabled) {
-            btnAutostart.text = "✓ PC Acilinca Baslat: Acik"
-            btnAutostart.backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
+            btnAutostart.text = "✓ PC Açılınca Başlat: Açık"
+            btnAutostart.setBackgroundResource(R.drawable.btn_primary_bg)
+            btnAutostart.setTextColor(Color.WHITE)
         } else {
-            btnAutostart.text = "PC Acilinca Baslat: Kapali"
-            btnAutostart.backgroundTintList = null
+            btnAutostart.text = "PC Açılınca Başlat: Kapalı"
+            btnAutostart.setBackgroundResource(R.drawable.btn_bg)
+            btnAutostart.setTextColor(Color.parseColor("#F1F5F9"))
         }
     }
 
@@ -818,10 +900,8 @@ class MainActivity : AppCompatActivity() {
                         maxLines = 1
                         ellipsize = android.text.TextUtils.TruncateAt.END
                         setTextColor(Color.WHITE)
-                        setBackgroundResource(R.drawable.btn_bg)
-                        if (dev.active) {
-                            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
-                        }
+                        setBackgroundResource(if (dev.active) R.drawable.btn_primary_bg else R.drawable.btn_bg)
+                        backgroundTintList = null
                         val lp = LinearLayout.LayoutParams(
                             LinearLayout.LayoutParams.MATCH_PARENT,
                             (44 * density).toInt()
@@ -901,15 +981,15 @@ class MainActivity : AppCompatActivity() {
     private fun setPadKeyboardOpen(open: Boolean) {
         isPadKeyboardOpen = open
         barPadKeyboard.visibility = if (open) View.VISIBLE else View.GONE
+        btnPadKeyboard.backgroundTintList = null
         if (open) {
-            btnPadKeyboard.backgroundTintList =
-                android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
+            btnPadKeyboard.setBackgroundResource(R.drawable.tab_active_bg)
             btnPadKeyboard.setTextColor(Color.WHITE)
             etPadKeyboard.requestFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showSoftInput(etPadKeyboard, InputMethodManager.SHOW_IMPLICIT)
         } else {
-            btnPadKeyboard.backgroundTintList = null
+            btnPadKeyboard.setBackgroundResource(R.drawable.pill_bg)
             btnPadKeyboard.setTextColor(Color.parseColor("#F1F5F9"))
             clearPadPreviewFn?.invoke()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -991,15 +1071,245 @@ class MainActivity : AppCompatActivity() {
         btnTopWol.visibility = if (show) View.VISIBLE else View.GONE
     }
 
+    private fun hapticTap(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    private fun setupBackNavigation() {
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    isScreenFullscreen -> setScreenFullscreen(false)
+                    isPadKeyboardOpen -> setPadKeyboardOpen(false)
+                    currentTab != 0 -> switchTabFn?.invoke(0)
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
+                }
+            }
+        })
+    }
+
+    private fun startSystemStatusPolling() {
+        if (isPollingSystemStatus) return
+        isPollingSystemStatus = true
+        mainHandler.removeCallbacks(systemStatusPollRunnable)
+        mainHandler.post(systemStatusPollRunnable)
+    }
+
+    private fun stopSystemStatusPolling() {
+        isPollingSystemStatus = false
+        mainHandler.removeCallbacks(systemStatusPollRunnable)
+    }
+
+    private fun getPhoneClipboardText(): String {
+        return try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = cm.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0).coerceToText(this)?.toString() ?: ""
+            } else {
+                ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun sendPhoneClipboard(paste: Boolean, view: View) {
+        hapticTap(view)
+        if (!isConnected) {
+            Toast.makeText(this, "Önce PC'ye bağlanın", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val text = getPhoneClipboardText()
+        if (text.isEmpty()) {
+            Toast.makeText(this, "Telefon panosu boş", Toast.LENGTH_SHORT).show()
+            return
+        }
+        tvClipPreview.text = "Gönderildi: ${text.replace('\n', ' ').take(60)}"
+        sendJson(
+            JSONObject()
+                .put("type", "clipboard_set")
+                .put("text", text)
+                .put("paste", paste)
+        )
+    }
+
+    private fun setupClipboard() {
+        btnPadPaste.setOnClickListener { sendPhoneClipboard(paste = true, view = it) }
+        btnClipPasteToPc.setOnClickListener { sendPhoneClipboard(paste = true, view = it) }
+        btnClipSendToPc.setOnClickListener { sendPhoneClipboard(paste = false, view = it) }
+        btnClipGetFromPc.setOnClickListener {
+            hapticTap(it)
+            if (!isConnected) {
+                Toast.makeText(this, "Önce PC'ye bağlanın", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            sendJson(JSONObject().put("type", "clipboard_get"))
+        }
+    }
+
+    private fun setupLauncher() {
+        val mapping = listOf(
+            R.id.launchSteam to "steam",
+            R.id.launchDiscord to "discord",
+            R.id.launchSpotify to "spotify",
+            R.id.launchBrowser to "browser",
+            R.id.launchYoutube to "youtube",
+            R.id.launchExplorer to "explorer",
+            R.id.launchTaskmgr to "taskmgr",
+            R.id.launchGHelper to "ghelper",
+            R.id.macroDesktop to "show_desktop",
+            R.id.macroScreenshot to "screenshot",
+            R.id.macroMonitor to "move_monitor",
+            R.id.macroAltF4 to "alt_f4"
+        )
+        mapping.forEach { (btnId, appId) ->
+            findViewById<Button>(btnId).setOnClickListener {
+                hapticTap(it)
+                if (!isConnected) {
+                    Toast.makeText(this, "Önce PC'ye bağlanın", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                sendJson(JSONObject().put("type", "launch_app").put("id", appId))
+            }
+        }
+    }
+
+    private fun sendPowerCommand(action: String, delayMinutes: Int = 0) {
+        if (!isConnected) {
+            Toast.makeText(this, "Önce PC'ye bağlanın", Toast.LENGTH_SHORT).show()
+            return
+        }
+        sendJson(
+            JSONObject()
+                .put("type", "power")
+                .put("action", action)
+                .put("delayMinutes", delayMinutes)
+        )
+    }
+
+    private fun updateShutdownTimerUi(remainingSec: Int) {
+        if (remainingSec > 0) {
+            val mins = ((remainingSec + 59) / 60).coerceAtLeast(1)
+            tvShutdownTimer.text = "⏱ Kapatma: $mins dk kaldı"
+            barShutdownTimer.visibility = View.VISIBLE
+        } else {
+            barShutdownTimer.visibility = View.GONE
+        }
+    }
+
+    private fun setupPower() {
+        btnPowerLock.setOnClickListener {
+            hapticTap(it)
+            sendPowerCommand("lock")
+        }
+        btnPowerScreenOff.setOnClickListener {
+            hapticTap(it)
+            sendPowerCommand("screen_off")
+        }
+        btnPowerSleep.setOnClickListener {
+            hapticTap(it)
+            AlertDialog.Builder(this)
+                .setTitle("PC Uyku Modu")
+                .setMessage("Bilgisayar uyku moduna alınsın mı?")
+                .setPositiveButton("Uyut") { _, _ -> sendPowerCommand("sleep") }
+                .setNegativeButton("İptal", null)
+                .show()
+        }
+        btnPowerRestart.setOnClickListener {
+            hapticTap(it)
+            AlertDialog.Builder(this)
+                .setTitle("Yeniden Başlat")
+                .setMessage("Bilgisayar yeniden başlatılsın mı?")
+                .setPositiveButton("Yeniden Başlat") { _, _ -> sendPowerCommand("restart") }
+                .setNegativeButton("İptal", null)
+                .show()
+        }
+        btnPowerShutdown.setOnClickListener {
+            hapticTap(it)
+            AlertDialog.Builder(this)
+                .setTitle("Bilgisayarı Kapat")
+                .setMessage("Bilgisayar hemen kapatılsın mı?")
+                .setPositiveButton("Kapat") { _, _ -> sendPowerCommand("shutdown", 0) }
+                .setNegativeButton("İptal", null)
+                .show()
+        }
+        btnPowerTimer.setOnClickListener {
+            hapticTap(it)
+            val options = arrayOf("15 dakika", "30 dakika", "45 dakika", "60 dakika", "90 dakika", "120 dakika")
+            val minutes = intArrayOf(15, 30, 45, 60, 90, 120)
+            AlertDialog.Builder(this)
+                .setTitle("Zamanlı Kapatma")
+                .setItems(options) { _, which ->
+                    sendPowerCommand("shutdown", minutes[which])
+                }
+                .setNegativeButton("İptal", null)
+                .show()
+        }
+        btnCancelShutdown.setOnClickListener {
+            hapticTap(it)
+            sendPowerCommand("cancel_shutdown")
+        }
+    }
+
+    private fun handleSystemStatus(msg: JSONObject) {
+        val cpu = msg.optInt("cpu", 0).coerceIn(0, 100)
+        val ramPct = msg.optInt("ramPercent", 0).coerceIn(0, 100)
+        val ramUsed = msg.optDouble("ramUsedGb", 0.0)
+        val ramTotal = msg.optDouble("ramTotalGb", 0.0)
+        val bat = msg.optInt("battery", -1)
+        val charging = msg.optBoolean("charging", false)
+        val mediaTitle = msg.optString("mediaTitle", "")
+        val mediaApp = msg.optString("mediaApp", "")
+        val shutdownSec = msg.optInt("shutdownRemainingSec", 0)
+
+        runOnUiThread {
+            tvStatCpu.text = "CPU $cpu%"
+            tvStatRam.text = if (ramTotal > 0.0) {
+                String.format("RAM %d%% (%.0f/%.0f GB)", ramPct, ramUsed, ramTotal)
+            } else {
+                "RAM $ramPct%"
+            }
+            if (bat >= 0) {
+                tvStatBat.visibility = View.VISIBLE
+                tvStatBat.text = if (charging) "⚡ $bat%" else "🔋 $bat%"
+            } else {
+                tvStatBat.visibility = View.GONE
+            }
+
+            if (mediaTitle.isNotEmpty()) {
+                tvNowPlayingTitle.text = mediaTitle
+                tvNowPlayingTitle.setTextColor(Color.parseColor("#F1F5F9"))
+                if (mediaApp.isNotEmpty()) {
+                    tvNowPlayingApp.text = mediaApp
+                    tvNowPlayingApp.visibility = View.VISIBLE
+                } else {
+                    tvNowPlayingApp.visibility = View.GONE
+                }
+            } else {
+                tvNowPlayingTitle.text = "Medya oynatılmıyor"
+                tvNowPlayingTitle.setTextColor(Color.parseColor("#94A3B8"))
+                tvNowPlayingApp.visibility = View.GONE
+            }
+
+            updateShutdownTimerUi(shutdownSec)
+        }
+    }
+
     private fun updateWolUi() {
+        btnWolToggle.backgroundTintList = null
         if (wolEnabled) {
-            btnWolToggle.text = "✓ Wake-on-LAN: Acik"
-            btnWolToggle.backgroundTintList =
-                android.content.res.ColorStateList.valueOf(Color.parseColor("#3B82F6"))
+            btnWolToggle.text = "✓ Wake-on-LAN: Açık"
+            btnWolToggle.setBackgroundResource(R.drawable.btn_primary_bg)
+            btnWolToggle.setTextColor(Color.WHITE)
             wolButtonsRow.visibility = View.VISIBLE
         } else {
-            btnWolToggle.text = "Wake-on-LAN: Kapali"
-            btnWolToggle.backgroundTintList = null
+            btnWolToggle.text = "Wake-on-LAN: Kapalı"
+            btnWolToggle.setBackgroundResource(R.drawable.btn_bg)
+            btnWolToggle.setTextColor(Color.parseColor("#F1F5F9"))
             wolButtonsRow.visibility = View.GONE
         }
 
@@ -1007,7 +1317,7 @@ class MainActivity : AppCompatActivity() {
             val mode = if (wolManual) "Manuel" else "Otomatik"
             "MAC: $wolMac ($mode) • Yayın: $wolBroadcast"
         } else {
-            "MAC: Henuz kayitli degil (PC'ye baglanin veya manuel girin)"
+            "MAC: Henüz kayıtlı değil (PC'ye bağlanın veya manuel girin)"
         }
         updateTopWolVisibility()
     }
@@ -1519,8 +1829,11 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                             "auth_ok" -> {
-                                setStatus(true, "Bagli: $host")
+                                setStatus(true, "Bağlı: $host")
                                 serverSupportsV12 = msg.optString("version", "").isNotEmpty()
+                                if (currentTab == 3) {
+                                    runOnUiThread { startSystemStatusPolling() }
+                                }
                                 val tok = msg.optLong("udpToken", 0L)
                                 val uPort = msg.optInt("udpPort", 8766)
                                 if (tok != 0L) {
@@ -1604,6 +1917,65 @@ class MainActivity : AppCompatActivity() {
                                 val level = msg.optInt("level", 50)
                                 runOnUiThread { updateBrightnessUi(supported, level) }
                             }
+                            "clipboard_state" -> {
+                                val clipContent = msg.optString("text", "")
+                                runOnUiThread {
+                                    if (clipContent.isEmpty()) {
+                                        tvClipPreview.text = "PC panosu boş."
+                                        Toast.makeText(this@MainActivity, "PC panosu boş", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("PC Remote", clipContent))
+                                        tvClipPreview.text = "Alındı: ${clipContent.replace('\n', ' ').take(60)}"
+                                        Toast.makeText(this@MainActivity, "PC panosu telefona kopyalandı", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                            "clipboard_ack" -> {
+                                val ok = msg.optBoolean("ok", false)
+                                val pasted = msg.optBoolean("pasted", false)
+                                runOnUiThread {
+                                    val toast = when {
+                                        !ok -> "Pano aktarılamadı"
+                                        pasted -> "PC'ye yapıştırıldı"
+                                        else -> "PC panosuna kopyalandı"
+                                    }
+                                    Toast.makeText(this@MainActivity, toast, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            "power_state" -> {
+                                val ok = msg.optBoolean("ok", false)
+                                val action = msg.optString("action", "")
+                                val secs = msg.optInt("shutdownRemainingSec", 0)
+                                runOnUiThread {
+                                    updateShutdownTimerUi(secs)
+                                    val notice = when {
+                                        !ok && action.isNotEmpty() -> "İşlem başarısız"
+                                        action == "lock" -> "PC kilitlendi"
+                                        action == "screen_off" -> "Ekran kapatıldı"
+                                        action == "sleep" -> "PC uyku moduna alınıyor"
+                                        action == "restart" -> "PC yeniden başlatılıyor"
+                                        action == "cancel_shutdown" -> "Kapatma iptal edildi"
+                                        action == "shutdown" && secs > 0 -> "Zamanlı kapatma ayarlandı"
+                                        action == "shutdown" -> "PC kapatılıyor"
+                                        else -> ""
+                                    }
+                                    if (notice.isNotEmpty()) {
+                                        Toast.makeText(this@MainActivity, notice, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                            "launch_ack" -> {
+                                val ok = msg.optBoolean("ok", false)
+                                val label = msg.optString("label", "")
+                                runOnUiThread {
+                                    val toast = if (ok) "Açılıyor: $label" else "Başlatılamadı${if (label.isNotEmpty()) ": $label" else ""}"
+                                    Toast.makeText(this@MainActivity, toast, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            "system_status" -> {
+                                handleSystemStatus(msg)
+                            }
                         }
                     } catch (_: Exception) {}
                 }
@@ -1641,15 +2013,21 @@ class MainActivity : AppCompatActivity() {
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     udpReady = false
                     serverSupportsV12 = false
-                    runOnUiThread { stopScreenStream() }
-                    setStatus(false, "Baglanti koptu (Dokun)")
+                    runOnUiThread {
+                        stopSystemStatusPolling()
+                        stopScreenStream()
+                    }
+                    setStatus(false, "Bağlantı koptu (Dokun)")
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     udpReady = false
                     serverSupportsV12 = false
-                    runOnUiThread { stopScreenStream() }
-                    setStatus(false, "Baglanamadi (Dokun)")
+                    runOnUiThread {
+                        stopSystemStatusPolling()
+                        stopScreenStream()
+                    }
+                    setStatus(false, "Bağlanamadı (Dokun)")
                 }
             })
         }
@@ -1800,10 +2178,14 @@ class MainActivity : AppCompatActivity() {
             }
             if (wifiLock?.isHeld == false) wifiLock?.acquire()
         } catch (_: Exception) {}
+        if (currentTab == 3 && isConnected) {
+            startSystemStatusPolling()
+        }
     }
 
     override fun onPause() {
         super.onPause()
+        stopSystemStatusPolling()
         stopScreenStream()
         try {
             if (wifiLock?.isHeld == true) wifiLock?.release()
@@ -1812,6 +2194,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        stopSystemStatusPolling()
         senderRunning = false
         udpReady = false
         synchronized(senderLock) { senderLock.notifyAll() }

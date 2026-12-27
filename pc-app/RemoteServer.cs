@@ -272,7 +272,7 @@ internal sealed class RemoteServer : IDisposable
                     {
                         type = "auth_required",
                         required = false,
-                        version = "1.7.0",
+                        version = "1.8.0",
                         udpToken,
                         udpPort = _discoveryPort
                     }), ct);
@@ -288,7 +288,7 @@ internal sealed class RemoteServer : IDisposable
                         type = "auth_required",
                         required = true,
                         nonce = authNonce,
-                        version = "1.7.0"
+                        version = "1.8.0"
                     }), ct);
                 }
 
@@ -478,6 +478,29 @@ internal sealed class RemoteServer : IDisposable
         catch { /* ignore on disconnect */ }
     }
 
+    private static async Task SendSystemStatusAsync(NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct)
+    {
+        try
+        {
+            var s = SystemStatusController.GetSnapshot();
+            string json = JsonSerializer.Serialize(new
+            {
+                type = "system_status",
+                cpu = s.CpuPercent,
+                ramPercent = s.RamPercent,
+                ramUsedGb = s.RamUsedGb,
+                ramTotalGb = s.RamTotalGb,
+                battery = s.BatteryPercent,
+                charging = s.BatteryCharging,
+                mediaTitle = s.MediaTitle,
+                mediaApp = s.MediaApp,
+                shutdownRemainingSec = s.ShutdownRemainingSec
+            });
+            await SendWsTextAsync(stream, writeLock, json, ct);
+        }
+        catch { /* ignore on disconnect */ }
+    }
+
     private static async Task SendBrightnessStateAsync(NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct, BrightnessState? state = null)
     {
         try
@@ -542,7 +565,7 @@ internal sealed class RemoteServer : IDisposable
                         _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
                         {
                             type = "auth_ok",
-                            version = "1.7.0",
+                            version = "1.8.0",
                             udpToken,
                             udpPort = _discoveryPort
                         }), ct);
@@ -764,6 +787,86 @@ internal sealed class RemoteServer : IDisposable
                             bDelP.GetInt32(),
                             st => _ = SendBrightnessStateAsync(stream, writeLock, ct, st));
                     }
+                    break;
+
+                case "clipboard_set":
+                    string clipText = root.TryGetProperty("text", out var ctP) ? ctP.GetString() ?? "" : "";
+                    bool clipPaste = root.TryGetProperty("paste", out var cpP) && cpP.ValueKind == JsonValueKind.True;
+                    _ = Task.Run(async () =>
+                    {
+                        bool ok = ClipboardController.SetText(clipText);
+                        if (ok && clipPaste)
+                        {
+                            await Task.Delay(35, ct);
+                            WinInput.SendKey("v", ["ctrl"]);
+                        }
+                        await SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
+                        {
+                            type = "clipboard_ack",
+                            ok,
+                            pasted = ok && clipPaste
+                        }), ct);
+                    }, ct);
+                    break;
+
+                case "clipboard_get":
+                    _ = Task.Run(async () =>
+                    {
+                        string text = ClipboardController.GetText();
+                        await SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
+                        {
+                            type = "clipboard_state",
+                            text,
+                            empty = string.IsNullOrEmpty(text)
+                        }), ct);
+                    }, ct);
+                    break;
+
+                case "power":
+                    string pAction = root.TryGetProperty("action", out var paP) ? paP.GetString() ?? "" : "";
+                    int delayMins = root.TryGetProperty("delayMinutes", out var dmP) ? dmP.GetInt32() : 0;
+                    _ = Task.Run(async () =>
+                    {
+                        var (ok, msg) = PowerController.Execute(pAction, delayMins, dryRun: _testMode);
+                        await SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
+                        {
+                            type = "power_state",
+                            ok,
+                            action = pAction,
+                            message = msg,
+                            shutdownRemainingSec = PowerController.GetShutdownRemainingSeconds()
+                        }), ct);
+                    }, ct);
+                    break;
+
+                case "get_power_state":
+                    _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
+                    {
+                        type = "power_state",
+                        ok = true,
+                        action = "",
+                        message = "",
+                        shutdownRemainingSec = PowerController.GetShutdownRemainingSeconds()
+                    }), ct);
+                    break;
+
+                case "launch_app":
+                    string appId = root.TryGetProperty("id", out var liP) ? liP.GetString() ?? "" : "";
+                    _ = Task.Run(async () =>
+                    {
+                        var (ok, label) = AppLauncher.Launch(appId, dryRun: _testMode);
+                        await SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
+                        {
+                            type = "launch_ack",
+                            ok,
+                            id = appId,
+                            label
+                        }), ct);
+                    }, ct);
+                    break;
+
+                case "get_system_status":
+                    _ = Task.Run(() => SendSystemStatusAsync(stream, writeLock, ct), ct);
                     break;
             }
         }

@@ -1,16 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_pressed="true">
-        <shape android:shape="rectangle">
-            <solid android:color="#2563EB" />
-            <corners android:radius="14dp" />
-        </shape>
-    </item>
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#3360A5FA">
     <item>
-        <shape android:shape="rectangle">
-            <solid android:color="#192132" />
-            <stroke android:width="1dp" android:color="#29354D" />
-            <corners android:radius="14dp" />
-        </shape>
+        <selector>
+            <item android:state_enabled="false">
+                <shape android:shape="rectangle">
+                    <solid android:color="#0F1522" />
+                    <stroke android:width="1dp" android:color="#1C2538" />
+                    <corners android:radius="14dp" />
+                </shape>
+            </item>
+            <item android:state_pressed="true">
+                <shape android:shape="rectangle">
+                    <solid android:color="#243047" />
+                    <stroke android:width="1dp" android:color="#3B4D70" />
+                    <corners android:radius="14dp" />
+                </shape>
+            </item>
+            <item>
+                <shape android:shape="rectangle">
+                    <solid android:color="#1A2234" />
+                    <stroke android:width="1dp" android:color="#26334D" />
+                    <corners android:radius="14dp" />
+                </shape>
+            </item>
+        </selector>
     </item>
-</selector>
+</ripple>

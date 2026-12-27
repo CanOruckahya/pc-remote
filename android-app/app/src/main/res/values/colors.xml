@@ -1,12 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#090C12</color>
-    <color name="surface">#121723</color>
-    <color name="surface2">#192132</color>
-    <color name="border">#26324A</color>
+    <color name="bg">#0B0F17</color>
+    <color name="surface">#121826</color>
+    <color name="surface2">#1A2234</color>
+    <color name="surface_pressed">#243047</color>
+    <color name="border">#232F46</color>
     <color name="text">#F1F5F9</color>
     <color name="muted">#94A3B8</color>
+    <color name="subtle">#64748B</color>
     <color name="accent">#3B82F6</color>
+    <color name="accent_container">#1D3461</color>
+    <color name="accent_text">#93C5FD</color>
     <color name="green">#22C55E</color>
+    <color name="amber">#F59E0B</color>
     <color name="red">#EF4444</color>
+    <color name="danger_surface">#2A141C</color>
+    <color name="danger_border">#7F1D1D</color>
+    <color name="danger_text">#FCA5A5</color>
 </resources>
