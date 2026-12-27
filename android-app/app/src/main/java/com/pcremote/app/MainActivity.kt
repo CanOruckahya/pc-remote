@@ -1,11 +1,16 @@
 package com.pcremote.app
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
@@ -15,6 +20,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
@@ -36,6 +44,9 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -67,6 +78,15 @@ class MainActivity : AppCompatActivity() {
 
     private data class AudioDevice(val id: String, val name: String, val active: Boolean)
     private data class WolAdapter(val name: String, val mac: String, val broadcastIp: String)
+    private data class AgyPrompt(
+        val id: String,
+        val kind: String,
+        val project: String,
+        val title: String,
+        val body: String,
+        val summary: String,
+        val options: List<String>
+    )
 
     private class NoDelaySocketFactory : SocketFactory() {
         private val delegate = getDefault()
@@ -152,6 +172,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnUpdateDismiss: Button
     private lateinit var tvAppVersion: TextView
     private lateinit var btnCheckUpdate: Button
+    private lateinit var barAgyAlert: View
+    private lateinit var tvAgyBanner: TextView
+    private lateinit var btnAgyBannerAction: Button
+    private lateinit var btnAgyBannerDismiss: Button
+    private lateinit var tvAgyStatus: TextView
+    private lateinit var btnAgyApprovalToggle: Button
     private lateinit var viewTouchpad: View
     private lateinit var viewScreen: View
     private lateinit var viewKeyboard: View
@@ -215,6 +241,9 @@ class MainActivity : AppCompatActivity() {
     private var manualUpdateCheckPending = false
     @Volatile private var isDownloadingUpdate = false
     private var pendingInstallFile: File? = null
+    private var agyApprovalEnabled = true
+    private var activeAgyPrompt: AgyPrompt? = null
+    private var activeAgyDialog: AlertDialog? = null
     private var isPollingSystemStatus = false
     private val systemStatusPollRunnable = object : Runnable {
         override fun run() {
@@ -281,6 +310,12 @@ class MainActivity : AppCompatActivity() {
         btnUpdateDismiss = findViewById(R.id.btnUpdateDismiss)
         tvAppVersion = findViewById(R.id.tvAppVersion)
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
+        barAgyAlert = findViewById(R.id.barAgyAlert)
+        tvAgyBanner = findViewById(R.id.tvAgyBanner)
+        btnAgyBannerAction = findViewById(R.id.btnAgyBannerAction)
+        btnAgyBannerDismiss = findViewById(R.id.btnAgyBannerDismiss)
+        tvAgyStatus = findViewById(R.id.tvAgyStatus)
+        btnAgyApprovalToggle = findViewById(R.id.btnAgyApprovalToggle)
         statusDot = findViewById(R.id.statusDot)
         tvStatus = findViewById(R.id.tvStatus)
         touchpadView = findViewById(R.id.touchpadView)
@@ -348,6 +383,7 @@ class MainActivity : AppCompatActivity() {
         setupSettings(savedSens, prefs)
         setupWol(prefs)
         setupOtaUpdates()
+        setupAgyBridge()
         setupBackNavigation()
         startInputSender()
 
@@ -1551,6 +1587,252 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupAgyBridge() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                "agy_events",
+                "Antigravity Bildirimleri",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Antigravity görev bitişi, soru ve onay bildirimleri"
+                enableVibration(true)
+            }
+            nm.createNotificationChannel(ch)
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 101)
+        }
+
+        btnAgyBannerAction.setOnClickListener {
+            hapticTap(it)
+            activeAgyPrompt?.let { p -> showAgyPromptDialog(p) }
+        }
+        btnAgyBannerDismiss.setOnClickListener {
+            hapticTap(it)
+            barAgyAlert.visibility = View.GONE
+        }
+        btnAgyApprovalToggle.setOnClickListener {
+            hapticTap(it)
+            if (!isConnected) {
+                Toast.makeText(this, "Önce PC'ye bağlanın", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            sendJson(JSONObject().put("type", "set_agy_approval").put("enabled", !agyApprovalEnabled))
+        }
+        updateAgyApprovalUi(agyApprovalEnabled)
+    }
+
+    private fun updateAgyApprovalUi(enabled: Boolean) {
+        agyApprovalEnabled = enabled
+        btnAgyApprovalToggle.backgroundTintList = null
+        if (enabled) {
+            btnAgyApprovalToggle.text = "✓ Telefondan Onay: Açık"
+            btnAgyApprovalToggle.setBackgroundResource(R.drawable.btn_primary_bg)
+            btnAgyApprovalToggle.setTextColor(Color.WHITE)
+        } else {
+            btnAgyApprovalToggle.text = "Telefondan Onay: Kapalı (Sadece Bildirim)"
+            btnAgyApprovalToggle.setBackgroundResource(R.drawable.btn_bg)
+            btnAgyApprovalToggle.setTextColor(Color.parseColor("#F1F5F9"))
+        }
+    }
+
+    private fun vibratePattern(strong: Boolean) {
+        try {
+            val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            val timings = if (strong) longArrayOf(0, 120, 80, 160) else longArrayOf(0, 140)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib.vibrate(VibrationEffect.createWaveform(timings, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vib.vibrate(timings, -1)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun postAgyNotification(title: String, body: String, notifId: Int) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pi = PendingIntent.getActivity(
+                this,
+                notifId,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(this, "agy_events")
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pi)
+                .build()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(notifId, notif)
+        } catch (_: Exception) {}
+    }
+
+    private fun sendAgyResponse(id: String, decision: String, answer: String = "") {
+        sendJson(
+            JSONObject()
+                .put("type", "agy_respond")
+                .put("id", id)
+                .put("decision", decision)
+                .put("answer", answer)
+        )
+        if (activeAgyPrompt?.id == id) {
+            activeAgyPrompt = null
+            barAgyAlert.visibility = View.GONE
+        }
+        activeAgyDialog?.dismiss()
+        activeAgyDialog = null
+    }
+
+    private fun handleAgyEvent(msg: JSONObject) {
+        val kind = msg.optString("kind", "stop")
+        val project = msg.optString("project", "Antigravity")
+        val reason = msg.optString("reason", "")
+        val error = msg.optString("error", "")
+        val summary = msg.optString("summary", "")
+        val prompt = msg.optString("prompt", "")
+
+        val (title, shortBanner, strongVib) = when (kind) {
+            "stop" -> {
+                if (error.isNotEmpty() || reason == "ERROR") {
+                    Triple("Antigravity Hata ($project)", "⚠ Hata ($project): ${error.ifEmpty { summary }}", true)
+                } else {
+                    Triple("Antigravity Bitti ($project)", "✓ Bitti ($project): ${summary.ifEmpty { prompt.ifEmpty { "Görev tamamlandı" } }}", false)
+                }
+            }
+            "question" -> Triple("Antigravity Soru ($project)", "❓ Soru ($project): $summary", true)
+            "approval" -> Triple("Antigravity Onay Bekliyor ($project)", "🔐 Onay ($project): $summary", true)
+            else -> Triple("Antigravity ($project)", summary.ifEmpty { "Bildirim" }, false)
+        }
+        val body = listOf(summary, error, prompt).firstOrNull { it.isNotBlank() } ?: "Tamamlandı."
+
+        runOnUiThread {
+            tvAgyStatus.text = shortBanner
+            tvAgyBanner.text = shortBanner
+            btnAgyBannerAction.visibility = View.GONE
+            barAgyAlert.visibility = View.VISIBLE
+            vibratePattern(strongVib)
+            postAgyNotification(title, body, 2001)
+        }
+    }
+
+    private fun handleAgyPrompt(msg: JSONObject) {
+        val optsArr = msg.optJSONArray("options")
+        val options = mutableListOf<String>()
+        if (optsArr != null) {
+            for (i in 0 until optsArr.length()) {
+                val s = optsArr.optString(i, "")
+                if (s.isNotEmpty()) options.add(s)
+            }
+        }
+        val p = AgyPrompt(
+            id = msg.optString("id", ""),
+            kind = msg.optString("kind", "approval"),
+            project = msg.optString("project", "Antigravity"),
+            title = msg.optString("title", "Onay Gerekli"),
+            body = msg.optString("body", ""),
+            summary = msg.optString("summary", ""),
+            options = options
+        )
+        if (p.id.isEmpty()) return
+
+        runOnUiThread {
+            activeAgyPrompt = p
+            val icon = if (p.kind == "question") "❓" else "🔐"
+            val bannerTxt = "$icon ${p.title} (${p.project}): ${p.summary.ifEmpty { p.body }}"
+            tvAgyStatus.text = bannerTxt
+            tvAgyBanner.text = bannerTxt
+            btnAgyBannerAction.visibility = View.VISIBLE
+            barAgyAlert.visibility = View.VISIBLE
+            vibratePattern(true)
+            postAgyNotification("${p.title} (${p.project})", p.body.ifEmpty { p.summary }, 2002)
+            showAgyPromptDialog(p)
+        }
+    }
+
+    private fun showAgyPromptDialog(p: AgyPrompt) {
+        activeAgyDialog?.dismiss()
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (10 * density).toInt(), pad, (6 * density).toInt())
+        }
+
+        if (p.summary.isNotEmpty() && p.summary != p.body) {
+            layout.addView(TextView(this).apply {
+                text = p.summary
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#F1F5F9"))
+                setPadding(0, 0, 0, (8 * density).toInt())
+            })
+        }
+
+        if (p.body.isNotEmpty()) {
+            layout.addView(TextView(this).apply {
+                text = p.body
+                textSize = 12f
+                typeface = Typeface.MONOSPACE
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setBackgroundResource(R.drawable.panel_bg)
+                val inner = (10 * density).toInt()
+                setPadding(inner, inner, inner, inner)
+            })
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("${if (p.kind == "question") "❓" else "🔐"} ${p.title} • ${p.project}")
+            .setView(layout)
+
+        if (p.kind == "question" && p.options.isNotEmpty()) {
+            p.options.forEach { opt ->
+                val btn = Button(this).apply {
+                    text = opt
+                    isAllCaps = false
+                    textSize = 13f
+                    setTextColor(Color.WHITE)
+                    setBackgroundResource(R.drawable.btn_bg)
+                    val lp = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    lp.topMargin = (8 * density).toInt()
+                    layoutParams = lp
+                    setOnClickListener { sendAgyResponse(p.id, "answer", opt) }
+                }
+                layout.addView(btn)
+            }
+            builder.setNeutralButton("PC'de Yanıtla") { _, _ -> sendAgyResponse(p.id, "ask") }
+            builder.setNegativeButton("Sonra", null)
+        } else {
+            builder.setPositiveButton("✓ Onayla") { _, _ -> sendAgyResponse(p.id, "allow") }
+            builder.setNegativeButton("✕ Reddet") { _, _ -> sendAgyResponse(p.id, "deny") }
+            builder.setNeutralButton("PC'de Sor") { _, _ -> sendAgyResponse(p.id, "ask") }
+        }
+
+        activeAgyDialog = builder.show()
+    }
+
     private fun setupWol(prefs: android.content.SharedPreferences) {
         updateWolUi()
         btnWolToggle.setOnClickListener {
@@ -2102,6 +2384,7 @@ class MainActivity : AppCompatActivity() {
                             }
                             "pc_settings" -> {
                                 val enabled = msg.optBoolean("autostart", false)
+                                val agyApp = msg.optBoolean("agyApproval", true)
                                 val mac = msg.optString("mac", "").trim()
                                 val bcast = msg.optString("broadcastIp", "255.255.255.255").trim()
                                 val arr = msg.optJSONArray("wolAdapters")
@@ -2123,6 +2406,7 @@ class MainActivity : AppCompatActivity() {
                                 }
                                 runOnUiThread {
                                     updateAutostartUi(enabled)
+                                    updateAgyApprovalUi(agyApp)
                                     if (parsed.isNotEmpty()) wolAdapters = parsed
                                     if (mac.isNotEmpty() && (wolMac.isEmpty() || !wolManual)) {
                                         wolMac = mac
@@ -2222,6 +2506,23 @@ class MainActivity : AppCompatActivity() {
                                 val dlName = msg.optString("versionName", pendingUpdateVersionName)
                                 if (dlPath.startsWith("/apk?token=")) {
                                     downloadAndInstallApk(dlPath, dlSha, dlName)
+                                }
+                            }
+                            "agy_event" -> {
+                                handleAgyEvent(msg)
+                            }
+                            "agy_prompt" -> {
+                                handleAgyPrompt(msg)
+                            }
+                            "agy_prompt_resolved" -> {
+                                val resId = msg.optString("id", "")
+                                runOnUiThread {
+                                    if (activeAgyPrompt?.id == resId) {
+                                        activeAgyPrompt = null
+                                        activeAgyDialog?.dismiss()
+                                        activeAgyDialog = null
+                                        barAgyAlert.visibility = View.GONE
+                                    }
                                 }
                             }
                         }

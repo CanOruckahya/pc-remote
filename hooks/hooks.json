@@ -1,0 +1,23 @@
+{
+  "pc-remote-bridge": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python pc-remote-hook.py",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python pc-remote-hook.py",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -17,7 +17,13 @@ internal sealed class RemoteServer : IDisposable
     private const int LockoutSeconds = 60;
 
     private readonly record struct AuthFailEntry(int Count, DateTime LockUntilUtc);
-    private sealed record HttpRequestHead(string Method, string Path, string? WsKey);
+    private sealed record HttpRequestHead(
+        string Method,
+        string Path,
+        string? WsKey,
+        string? HookSecret,
+        int ContentLength,
+        byte[] InitialBodyBytes);
 
     private readonly int _port;
     private readonly int _discoveryPort;
@@ -28,7 +34,9 @@ internal sealed class RemoteServer : IDisposable
     private readonly ConcurrentDictionary<uint, TcpClient> _activeClients = new();
     private readonly ConcurrentDictionary<IPAddress, AuthFailEntry> _authFailures = new();
     private readonly ConcurrentDictionary<string, (IPAddress AllowedIp, DateTime ExpiresUtc)> _apkDownloadTokens = new();
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<string>> _pendingAgyApprovals = new();
     private readonly CursorSmoother _smoother = new();
+    private readonly string _hookSecret;
     private TcpListener? _tcpListener;
     private UdpClient? _udpDiscovery;
     private IDisposable? _ghelperWatcher;
@@ -36,17 +44,45 @@ internal sealed class RemoteServer : IDisposable
     private int _clientCount;
 
     public string? Pin { get; set; }
+    public bool AgyPhoneApprovalEnabled { get; set; } = true;
     public int ClientCount => Volatile.Read(ref _clientCount);
     public event Action? ClientsChanged;
     public event Action? AutostartChanged;
+    public event Action? AgySettingsChanged;
     public event Action<string, string>? ClientAuthenticated;
 
-    public RemoteServer(int port = 8765, int discoveryPort = 8766, string? pin = null, bool testMode = false)
+    public RemoteServer(int port = 8765, int discoveryPort = 8766, string? pin = null, bool testMode = false, bool agyApprovalEnabled = true)
     {
         _port = port;
         _discoveryPort = discoveryPort;
         _testMode = testMode;
+        AgyPhoneApprovalEnabled = agyApprovalEnabled;
         Pin = string.IsNullOrWhiteSpace(pin) ? null : pin.Trim();
+        _hookSecret = LoadOrCreateHookSecret();
+    }
+
+    private static string LoadOrCreateHookSecret()
+    {
+        try
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PcRemote");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "hook_secret");
+            if (File.Exists(path))
+            {
+                string existing = File.ReadAllText(path).Trim();
+                if (existing.Length >= 32) return existing;
+            }
+            string generated = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+            File.WriteAllText(path, generated);
+            return generated;
+        }
+        catch
+        {
+            return Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        }
     }
 
     public void Start()
@@ -316,7 +352,7 @@ internal sealed class RemoteServer : IDisposable
             {
                 var client = await _tcpListener.AcceptTcpClientAsync(ct);
                 var remoteIp = (client.Client.RemoteEndPoint as IPEndPoint)?.Address;
-                if (remoteIp == null || !IsLanOrLoopback(remoteIp) || ClientCount >= MaxClients)
+                if (remoteIp == null || !IsLanOrLoopback(remoteIp))
                 {
                     client.Dispose();
                     continue;
@@ -353,7 +389,13 @@ internal sealed class RemoteServer : IDisposable
                 return;
             }
 
-            if (req.WsKey == null) return;
+            if (req.Method == "POST" && (req.Path == "/hook" || req.Path.StartsWith("/hook?", StringComparison.Ordinal)))
+            {
+                await HandleHookPostAsync(stream, req, remoteIp, ct);
+                return;
+            }
+
+            if (req.WsKey == null || ClientCount >= MaxClients) return;
 
             byte[] hash = SHA1.HashData(Encoding.ASCII.GetBytes(req.WsKey + WsGuid));
             string accept = Convert.ToBase64String(hash);
@@ -389,7 +431,7 @@ internal sealed class RemoteServer : IDisposable
                     {
                         type = "auth_required",
                         required = false,
-                        version = "1.9.1",
+                        version = "2.0.0",
                         udpToken,
                         udpPort = _discoveryPort
                     }), ct);
@@ -406,7 +448,7 @@ internal sealed class RemoteServer : IDisposable
                         type = "auth_required",
                         required = true,
                         nonce = authNonce,
-                        version = "1.9.1"
+                        version = "2.0.0"
                     }), ct);
                 }
 
@@ -560,7 +602,7 @@ internal sealed class RemoteServer : IDisposable
             .ToList();
     }
 
-    private static async Task SendPcSettingsAsync(NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct)
+    private async Task SendPcSettingsAsync(NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct)
     {
         try
         {
@@ -570,6 +612,7 @@ internal sealed class RemoteServer : IDisposable
             {
                 type = "pc_settings",
                 autostart = AutostartHelper.IsEnabled(),
+                agyApproval = AgyPhoneApprovalEnabled,
                 mac = primary?.Mac ?? "",
                 broadcastIp = primary?.BroadcastIp ?? "255.255.255.255",
                 wolAdapters = adapters.Select(a => new { name = a.Name, mac = a.Mac, broadcastIp = a.BroadcastIp })
@@ -577,6 +620,182 @@ internal sealed class RemoteServer : IDisposable
             await SendWsTextAsync(stream, writeLock, json, ct);
         }
         catch { /* ignore on disconnect */ }
+    }
+
+    private void BroadcastAgyJson(string json)
+    {
+        foreach (var sender in _authenticatedSenders.Values)
+            _ = sender(json);
+    }
+
+    private static async Task WriteHttpJsonAsync(NetworkStream stream, int statusCode, string reason, string jsonBody, CancellationToken ct)
+    {
+        byte[] bodyBytes = Encoding.UTF8.GetBytes(jsonBody);
+        string hdr =
+            $"HTTP/1.1 {statusCode} {reason}\r\n" +
+            "Content-Type: application/json; charset=utf-8\r\n" +
+            $"Content-Length: {bodyBytes.Length}\r\n" +
+            "Connection: close\r\n\r\n";
+        try
+        {
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(hdr), ct);
+            if (bodyBytes.Length > 0)
+                await stream.WriteAsync(bodyBytes, ct);
+        }
+        catch { /* ignore on disconnect */ }
+    }
+
+    private async Task HandleHookPostAsync(NetworkStream stream, HttpRequestHead req, IPAddress remoteIp, CancellationToken ct)
+    {
+        bool secretOk = false;
+        if (!string.IsNullOrEmpty(req.HookSecret))
+        {
+            byte[] a = Encoding.ASCII.GetBytes(req.HookSecret);
+            byte[] b = Encoding.ASCII.GetBytes(_hookSecret);
+            secretOk = a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
+        }
+
+        if (!IPAddress.IsLoopback(remoteIp) || !secretOk)
+        {
+            await WriteHttpJsonAsync(stream, 403, "Forbidden", "{\"error\":\"forbidden\"}", ct);
+            return;
+        }
+
+        if (req.ContentLength < 0 || req.ContentLength > 65_536)
+        {
+            await WriteHttpJsonAsync(stream, 400, "Bad Request", "{\"error\":\"bad_length\"}", ct);
+            return;
+        }
+
+        byte[] body = new byte[req.ContentLength];
+        int copied = Math.Min(req.InitialBodyBytes.Length, body.Length);
+        if (copied > 0)
+            Buffer.BlockCopy(req.InitialBodyBytes, 0, body, 0, copied);
+
+        int offset = copied;
+        using var bodyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        bodyCts.CancelAfter(TimeSpan.FromSeconds(5));
+        while (offset < body.Length)
+        {
+            int n;
+            try { n = await stream.ReadAsync(body.AsMemory(offset, body.Length - offset), bodyCts.Token); }
+            catch { await WriteHttpJsonAsync(stream, 400, "Bad Request", "{}", ct); return; }
+            if (n == 0) break;
+            offset += n;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(body.AsMemory(0, offset));
+            var root = doc.RootElement;
+            string ev = root.TryGetProperty("event", out var evP) ? evP.GetString() ?? "" : "";
+            string project = root.TryGetProperty("project", out var prP) ? prP.GetString() ?? "" : "";
+            string summary = root.TryGetProperty("summary", out var smP) ? smP.GetString() ?? "" : "";
+            string bodyText = root.TryGetProperty("body", out var bdP) ? bdP.GetString() ?? "" : "";
+            string title = root.TryGetProperty("title", out var ttP) ? ttP.GetString() ?? "" : "";
+            string reason = root.TryGetProperty("reason", out var rsP) ? rsP.GetString() ?? "" : "";
+            string error = root.TryGetProperty("error", out var erP) ? erP.GetString() ?? "" : "";
+            string prompt = root.TryGetProperty("prompt", out var pmP) ? pmP.GetString() ?? "" : "";
+            long ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+            if (ev == "stop")
+            {
+                if (!_authenticatedSenders.IsEmpty)
+                {
+                    BroadcastAgyJson(JsonSerializer.Serialize(new
+                    {
+                        type = "agy_event",
+                        kind = "stop",
+                        project,
+                        reason,
+                        error,
+                        summary,
+                        prompt,
+                        ts
+                    }));
+                }
+                await WriteHttpJsonAsync(stream, 200, "OK", "{}", ct);
+                return;
+            }
+
+            if (ev is "approval" or "question")
+            {
+                if (_authenticatedSenders.IsEmpty || !AgyPhoneApprovalEnabled)
+                {
+                    if (!_authenticatedSenders.IsEmpty)
+                    {
+                        BroadcastAgyJson(JsonSerializer.Serialize(new
+                        {
+                            type = "agy_event",
+                            kind = ev,
+                            project,
+                            title,
+                            summary = summary.Length > 0 ? summary : bodyText,
+                            prompt,
+                            ts
+                        }));
+                    }
+                    await WriteHttpJsonAsync(stream, 200, "OK", "{\"decision\":\"ask\"}", ct);
+                    return;
+                }
+
+                string[] options = [];
+                if (root.TryGetProperty("options", out var opP) && opP.ValueKind == JsonValueKind.Array)
+                {
+                    options = opP.EnumerateArray()
+                        .Select(x => x.GetString() ?? "")
+                        .Where(x => x.Length > 0)
+                        .Take(10)
+                        .ToArray();
+                }
+
+                string reqId = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
+                var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _pendingAgyApprovals[reqId] = tcs;
+
+                BroadcastAgyJson(JsonSerializer.Serialize(new
+                {
+                    type = "agy_prompt",
+                    id = reqId,
+                    kind = ev,
+                    project,
+                    title,
+                    body = bodyText,
+                    summary,
+                    options,
+                    ts
+                }));
+
+                string responseJson = "{\"decision\":\"ask\"}";
+                try
+                {
+                    var timeoutTask = Task.Delay(TimeSpan.FromSeconds(105), ct);
+                    var completed = await Task.WhenAny(tcs.Task, timeoutTask);
+                    if (completed == tcs.Task)
+                    {
+                        responseJson = await tcs.Task;
+                    }
+                    else
+                    {
+                        BroadcastAgyJson(JsonSerializer.Serialize(new { type = "agy_prompt_resolved", id = reqId }));
+                    }
+                }
+                catch { /* cancelled -> ask */ }
+                finally
+                {
+                    _pendingAgyApprovals.TryRemove(reqId, out _);
+                }
+
+                await WriteHttpJsonAsync(stream, 200, "OK", responseJson, ct);
+                return;
+            }
+
+            await WriteHttpJsonAsync(stream, 200, "OK", "{}", ct);
+        }
+        catch
+        {
+            await WriteHttpJsonAsync(stream, 200, "OK", "{}", ct);
+        }
     }
 
     private static async Task SendGHelperStateAsync(NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct)
@@ -683,7 +902,7 @@ internal sealed class RemoteServer : IDisposable
                         _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
                         {
                             type = "auth_ok",
-                            version = "1.9.1",
+                            version = "2.0.0",
                             udpToken,
                             udpPort = _discoveryPort
                         }), ct);
@@ -1013,6 +1232,31 @@ internal sealed class RemoteServer : IDisposable
                         }), ct);
                     }, ct);
                     break;
+
+                case "set_agy_approval":
+                    bool agyEn = root.TryGetProperty("enabled", out var aeP) && aeP.ValueKind == JsonValueKind.True;
+                    AgyPhoneApprovalEnabled = agyEn;
+                    AgySettingsChanged?.Invoke();
+                    _ = Task.Run(() => SendPcSettingsAsync(stream, writeLock, ct), ct);
+                    break;
+
+                case "agy_respond":
+                    string rId = root.TryGetProperty("id", out var ridP) ? ridP.GetString() ?? "" : "";
+                    string rDec = root.TryGetProperty("decision", out var rdP) ? rdP.GetString() ?? "ask" : "ask";
+                    string rAns = root.TryGetProperty("answer", out var raP) ? raP.GetString() ?? "" : "";
+                    if (rId.Length > 0 && _pendingAgyApprovals.TryRemove(rId, out var pendingTcs))
+                    {
+                        string hookResp = rDec switch
+                        {
+                            "allow" => "{\"decision\":\"allow\"}",
+                            "deny" => JsonSerializer.Serialize(new { decision = "deny", reason = "Kullanıcı telefondan reddetti." }),
+                            "answer" => JsonSerializer.Serialize(new { decision = "deny", reason = $"Kullanıcı telefondan yanıtladı: {rAns}" }),
+                            _ => "{\"decision\":\"ask\"}"
+                        };
+                        pendingTcs.TrySetResult(hookResp);
+                        BroadcastAgyJson(JsonSerializer.Serialize(new { type = "agy_prompt_resolved", id = rId }));
+                    }
+                    break;
             }
         }
         catch { /* ignore malformed JSON */ }
@@ -1020,7 +1264,7 @@ internal sealed class RemoteServer : IDisposable
 
     private static async Task<HttpRequestHead?> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
     {
-        var buffer = new byte[4096];
+        var buffer = new byte[8192];
         int total = 0;
         try
         {
@@ -1037,9 +1281,11 @@ internal sealed class RemoteServer : IDisposable
                     if (lines.Length == 0) return null;
 
                     string[] reqParts = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    if (reqParts.Length < 2 || reqParts[0] != "GET") return null;
+                    if (reqParts.Length < 2 || (reqParts[0] != "GET" && reqParts[0] != "POST")) return null;
 
                     string? wsKey = null;
+                    string? hookSecret = null;
+                    int contentLength = 0;
                     for (int i = 1; i < lines.Length; i++)
                     {
                         string line = lines[i];
@@ -1053,8 +1299,21 @@ internal sealed class RemoteServer : IDisposable
                         {
                             wsKey = line.Split(':', 2)[1].Trim();
                         }
+                        else if (line.StartsWith("X-Hook-Secret:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hookSecret = line.Split(':', 2)[1].Trim();
+                        }
+                        else if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (int.TryParse(line.Split(':', 2)[1].Trim(), out int cl))
+                                contentLength = cl;
+                        }
                     }
-                    return new HttpRequestHead(reqParts[0], reqParts[1], wsKey);
+
+                    int bodyStart = idx + 4;
+                    int initialLen = total - bodyStart;
+                    byte[] initialBody = initialLen > 0 ? buffer[bodyStart..total] : [];
+                    return new HttpRequestHead(reqParts[0], reqParts[1], wsKey, hookSecret, contentLength, initialBody);
                 }
             }
         }

@@ -13,6 +13,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _pushUpdateItem;
     private readonly ToolStripMenuItem _pinItem;
     private readonly ToolStripMenuItem _autostartItem;
+    private readonly ToolStripMenuItem _agyApprovalItem;
     private readonly RemoteServer _server;
     private readonly string _configPath;
 
@@ -24,10 +25,11 @@ internal sealed class TrayAppContext : ApplicationContext
         Directory.CreateDirectory(appDir);
         _configPath = Path.Combine(appDir, "config.json");
 
-        string? savedPin = LoadOrInitPin();
-        _server = new RemoteServer(8765, 8766, savedPin);
+        (string? savedPin, bool agyApproval) = LoadConfig();
+        _server = new RemoteServer(8765, 8766, savedPin, testMode: false, agyApprovalEnabled: agyApproval);
         _server.ClientsChanged += () => UpdateStatus();
         _server.AutostartChanged += SyncAutostartMenu;
+        _server.AgySettingsChanged += SyncAgyMenu;
         _server.ClientAuthenticated += OnClientAuthenticated;
         _server.Start();
 
@@ -46,6 +48,10 @@ internal sealed class TrayAppContext : ApplicationContext
         {
             Checked = AutostartHelper.IsEnabled()
         };
+        _agyApprovalItem = new ToolStripMenuItem("Antigravity Telefon Onayi", null, OnToggleAgyApproval)
+        {
+            Checked = _server.AgyPhoneApprovalEnabled
+        };
 
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
@@ -53,6 +59,7 @@ internal sealed class TrayAppContext : ApplicationContext
         menu.Items.Add(_pushUpdateItem);
         menu.Items.Add(_disconnectAllItem);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(_agyApprovalItem);
         menu.Items.Add(_pinItem);
         menu.Items.Add(_autostartItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -67,7 +74,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
         UpdateStatus();
         string pinNotice = string.IsNullOrEmpty(_server.Pin) ? "Kapali" : _server.Pin;
-        _trayIcon.ShowBalloonTip(3000, "PC Remote v1.9.1 Calisiyor",
+        _trayIcon.ShowBalloonTip(3000, "PC Remote v2.0.0 Calisiyor",
             $"IP: {RemoteServer.GetLocalIp()}:8765 | PIN: {pinNotice}\nSadece yerel ag (LAN) baglantilari kabul edilir.",
             ToolTipIcon.Info);
     }
@@ -93,7 +100,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _disconnectAllItem.Enabled = count > 0;
         _pushUpdateItem.Enabled = count > 0;
 
-        string trayText = $"PC Remote v1.9.1 ({ip}:8765) - {count} bagli";
+        string trayText = $"PC Remote v2.0.0 ({ip}:8765) - {count} bagli";
         _trayIcon.Text = trayText.Length <= 63 ? trayText : trayText[..63];
     }
 
@@ -138,7 +145,7 @@ internal sealed class TrayAppContext : ApplicationContext
     {
         using var form = new Form
         {
-            Text = "PC Remote v1.9.1 - Ayarlar",
+            Text = "PC Remote v2.0.0 - Ayarlar",
             Icon = _trayIcon.Icon,
             Width = 340,
             Height = 230,
@@ -236,45 +243,70 @@ internal sealed class TrayAppContext : ApplicationContext
         _autostartItem.Checked = AutostartHelper.IsEnabled();
     }
 
+    private void SyncAgyMenu()
+    {
+        if (_trayIcon.ContextMenuStrip?.InvokeRequired == true)
+        {
+            _trayIcon.ContextMenuStrip.BeginInvoke(SyncAgyMenu);
+            return;
+        }
+        _agyApprovalItem.Checked = _server.AgyPhoneApprovalEnabled;
+        SavePin(_server.Pin);
+    }
+
     private void OnToggleAutostart(object? sender, EventArgs e)
     {
         _autostartItem.Checked = AutostartHelper.SetEnabled(!AutostartHelper.IsEnabled());
     }
 
-    private string? LoadOrInitPin()
+    private void OnToggleAgyApproval(object? sender, EventArgs e)
     {
+        _server.AgyPhoneApprovalEnabled = !_server.AgyPhoneApprovalEnabled;
+        _agyApprovalItem.Checked = _server.AgyPhoneApprovalEnabled;
+        SavePin(_server.Pin);
+    }
+
+    private (string? pin, bool agyApproval) LoadConfig()
+    {
+        bool agyApproval = true;
         try
         {
             if (File.Exists(_configPath))
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(_configPath));
                 var root = doc.RootElement;
+                if (root.TryGetProperty("agyApproval", out var aa) &&
+                    (aa.ValueKind == JsonValueKind.True || aa.ValueKind == JsonValueKind.False))
+                {
+                    agyApproval = aa.GetBoolean();
+                }
                 if (root.TryGetProperty("pin", out var p))
                 {
                     string? pin = p.GetString();
-                    if (!string.IsNullOrWhiteSpace(pin)) return pin.Trim();
+                    if (!string.IsNullOrWhiteSpace(pin)) return (pin.Trim(), agyApproval);
                 }
                 if (root.TryGetProperty("pinDisabled", out var dis) && dis.ValueKind == JsonValueKind.True)
                 {
-                    return null;
+                    return (null, agyApproval);
                 }
             }
         }
         catch { /* fall through to generate */ }
 
         string generated = GeneratePin();
-        SavePin(generated);
-        return generated;
+        SavePin(generated, agyApproval);
+        return (generated, agyApproval);
     }
 
-    private void SavePin(string? pin)
+    private void SavePin(string? pin, bool? agyApprovalOverride = null)
     {
         try
         {
             File.WriteAllText(_configPath, JsonSerializer.Serialize(new
             {
                 pin,
-                pinDisabled = string.IsNullOrEmpty(pin)
+                pinDisabled = string.IsNullOrEmpty(pin),
+                agyApproval = agyApprovalOverride ?? _server?.AgyPhoneApprovalEnabled ?? true
             }));
         }
         catch { /* ignore */ }
