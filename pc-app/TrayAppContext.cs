@@ -10,6 +10,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _copyPinItem;
     private readonly ToolStripMenuItem _disconnectAllItem;
+    private readonly ToolStripMenuItem _pushUpdateItem;
     private readonly ToolStripMenuItem _pinItem;
     private readonly ToolStripMenuItem _autostartItem;
     private readonly RemoteServer _server;
@@ -36,6 +37,10 @@ internal sealed class TrayAppContext : ApplicationContext
         {
             Enabled = false
         };
+        _pushUpdateItem = new ToolStripMenuItem("Telefona Guncelleme Gonder", null, OnPushUpdate)
+        {
+            Enabled = false
+        };
         _pinItem = new ToolStripMenuItem("Ayarlar (PIN / Baslangic)...", null, OnSetPin);
         _autostartItem = new ToolStripMenuItem("Windows ile Baslat", null, OnToggleAutostart)
         {
@@ -45,6 +50,7 @@ internal sealed class TrayAppContext : ApplicationContext
         var menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
         menu.Items.Add(_copyPinItem);
+        menu.Items.Add(_pushUpdateItem);
         menu.Items.Add(_disconnectAllItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_pinItem);
@@ -61,7 +67,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
         UpdateStatus();
         string pinNotice = string.IsNullOrEmpty(_server.Pin) ? "Kapali" : _server.Pin;
-        _trayIcon.ShowBalloonTip(3000, "PC Remote v1.8.1 Calisiyor",
+        _trayIcon.ShowBalloonTip(3000, "PC Remote v1.9.0 Calisiyor",
             $"IP: {RemoteServer.GetLocalIp()}:8765 | PIN: {pinNotice}\nSadece yerel ag (LAN) baglantilari kabul edilir.",
             ToolTipIcon.Info);
     }
@@ -85,8 +91,9 @@ internal sealed class TrayAppContext : ApplicationContext
             : $"PIN: {_server.Pin} (Kopyala)";
         _copyPinItem.Enabled = !string.IsNullOrEmpty(_server.Pin);
         _disconnectAllItem.Enabled = count > 0;
+        _pushUpdateItem.Enabled = count > 0;
 
-        string trayText = $"PC Remote v1.8.1 ({ip}:8765) - {count} bagli";
+        string trayText = $"PC Remote v1.9.0 ({ip}:8765) - {count} bagli";
         _trayIcon.Text = trayText.Length <= 63 ? trayText : trayText[..63];
     }
 
@@ -112,6 +119,18 @@ internal sealed class TrayAppContext : ApplicationContext
         _server.DisconnectAllClients();
     }
 
+    private void OnPushUpdate(object? sender, EventArgs e)
+    {
+        if (_server.PushApkUpdateToClients())
+        {
+            _trayIcon.ShowBalloonTip(2000, "Guncelleme Gonderildi", "Bagli telefona APK guncelleme bildirimi iletildi.", ToolTipIcon.Info);
+        }
+        else
+        {
+            _trayIcon.ShowBalloonTip(2500, "APK Bulunamadi", "PcRemote.apk dosyasini masaustune veya exe yanina koyun.", ToolTipIcon.Warning);
+        }
+    }
+
     private static string GeneratePin()
         => RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
 
@@ -119,7 +138,7 @@ internal sealed class TrayAppContext : ApplicationContext
     {
         using var form = new Form
         {
-            Text = "PC Remote v1.8.1 - Ayarlar",
+            Text = "PC Remote v1.9.0 - Ayarlar",
             Icon = _trayIcon.Icon,
             Width = 340,
             Height = 230,

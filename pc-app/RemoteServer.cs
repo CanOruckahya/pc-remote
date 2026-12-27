@@ -17,6 +17,7 @@ internal sealed class RemoteServer : IDisposable
     private const int LockoutSeconds = 60;
 
     private readonly record struct AuthFailEntry(int Count, DateTime LockUntilUtc);
+    private sealed record HttpRequestHead(string Method, string Path, string? WsKey);
 
     private readonly int _port;
     private readonly int _discoveryPort;
@@ -26,10 +27,12 @@ internal sealed class RemoteServer : IDisposable
     private readonly ConcurrentDictionary<uint, Func<string, Task>> _authenticatedSenders = new();
     private readonly ConcurrentDictionary<uint, TcpClient> _activeClients = new();
     private readonly ConcurrentDictionary<IPAddress, AuthFailEntry> _authFailures = new();
+    private readonly ConcurrentDictionary<string, (IPAddress AllowedIp, DateTime ExpiresUtc)> _apkDownloadTokens = new();
     private readonly CursorSmoother _smoother = new();
     private TcpListener? _tcpListener;
     private UdpClient? _udpDiscovery;
     private IDisposable? _ghelperWatcher;
+    private IDisposable? _apkWatcher;
     private int _clientCount;
 
     public string? Pin { get; set; }
@@ -56,6 +59,112 @@ internal sealed class RemoteServer : IDisposable
         _ = Task.Run(() => DiscoveryLoopAsync(_cts.Token));
 
         _ghelperWatcher = GHelperController.WatchChanges(BroadcastGHelperState);
+        _apkWatcher = ApkUpdateHelper.WatchApkChanges(info => BroadcastApkUpdate(info, force: false));
+    }
+
+    public bool PushApkUpdateToClients()
+    {
+        var info = ApkUpdateHelper.FindLatestApk();
+        if (info == null) return false;
+        BroadcastApkUpdate(info, force: true);
+        return true;
+    }
+
+    private void BroadcastApkUpdate(ApkUpdateInfo info, bool force)
+    {
+        string json = JsonSerializer.Serialize(new
+        {
+            type = "apk_update_available",
+            versionCode = info.VersionCode,
+            versionName = info.VersionName,
+            size = info.Size,
+            sha256 = info.Sha256,
+            force
+        });
+        foreach (var sender in _authenticatedSenders.Values)
+            _ = sender(json);
+    }
+
+    private static async Task SendApkUpdateStateAsync(NetworkStream stream, SemaphoreSlim writeLock, CancellationToken ct, bool force, bool notifyIfNone)
+    {
+        try
+        {
+            var info = ApkUpdateHelper.FindLatestApk();
+            if (info == null)
+            {
+                if (notifyIfNone)
+                    await SendWsTextAsync(stream, writeLock, "{\"type\":\"apk_update_none\"}", ct);
+                return;
+            }
+            string json = JsonSerializer.Serialize(new
+            {
+                type = "apk_update_available",
+                versionCode = info.VersionCode,
+                versionName = info.VersionName,
+                size = info.Size,
+                sha256 = info.Sha256,
+                force
+            });
+            await SendWsTextAsync(stream, writeLock, json, ct);
+        }
+        catch { /* ignore on disconnect */ }
+    }
+
+    private async Task HandleApkDownloadAsync(NetworkStream stream, string rawPath, IPAddress remoteIp, CancellationToken ct)
+    {
+        string token = "";
+        int qIdx = rawPath.IndexOf('?');
+        if (qIdx >= 0 && qIdx + 1 < rawPath.Length)
+        {
+            foreach (var part in rawPath[(qIdx + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part.StartsWith("token=", StringComparison.Ordinal))
+                {
+                    token = part["token=".Length..];
+                    break;
+                }
+            }
+        }
+
+        // Prune expired download tokens
+        DateTime now = DateTime.UtcNow;
+        foreach (var kv in _apkDownloadTokens)
+        {
+            if (now > kv.Value.ExpiresUtc)
+                _apkDownloadTokens.TryRemove(kv.Key, out _);
+        }
+
+        if (token.Length == 0
+            || !_apkDownloadTokens.TryGetValue(token, out var entry)
+            || !entry.AllowedIp.Equals(remoteIp)
+            || now > entry.ExpiresUtc)
+        {
+            byte[] forbidden = Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+            try { await stream.WriteAsync(forbidden, ct); } catch { /* ignore */ }
+            return;
+        }
+
+        var info = ApkUpdateHelper.FindLatestApk();
+        if (info == null || !File.Exists(info.FilePath))
+        {
+            byte[] notFound = Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+            try { await stream.WriteAsync(notFound, ct); } catch { /* ignore */ }
+            return;
+        }
+
+        try
+        {
+            await using var fs = new FileStream(info.FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            string headers =
+                "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: application/vnd.android.package-archive\r\n" +
+                $"Content-Length: {fs.Length}\r\n" +
+                $"X-Apk-Sha256: {info.Sha256}\r\n" +
+                "Connection: close\r\n\r\n";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(headers), ct);
+            await fs.CopyToAsync(stream, 65536, ct);
+        }
+        catch { /* ignore on disconnect */ }
     }
 
     private void BroadcastGHelperState(GHelperState state)
@@ -235,10 +344,18 @@ internal sealed class RemoteServer : IDisposable
         {
             using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             handshakeCts.CancelAfter(TimeSpan.FromSeconds(5));
-            string? wsKey = await ReadHttpUpgradeKeyAsync(stream, handshakeCts.Token);
-            if (wsKey == null) return;
+            var req = await ReadHttpRequestAsync(stream, handshakeCts.Token);
+            if (req == null) return;
 
-            byte[] hash = SHA1.HashData(Encoding.ASCII.GetBytes(wsKey + WsGuid));
+            if (req.Method == "GET" && req.Path.StartsWith("/apk?", StringComparison.Ordinal))
+            {
+                await HandleApkDownloadAsync(stream, req.Path, remoteIp, ct);
+                return;
+            }
+
+            if (req.WsKey == null) return;
+
+            byte[] hash = SHA1.HashData(Encoding.ASCII.GetBytes(req.WsKey + WsGuid));
             string accept = Convert.ToBase64String(hash);
             string handshake =
                 "HTTP/1.1 101 Switching Protocols\r\n" +
@@ -272,7 +389,7 @@ internal sealed class RemoteServer : IDisposable
                     {
                         type = "auth_required",
                         required = false,
-                        version = "1.8.1",
+                        version = "1.9.0",
                         udpToken,
                         udpPort = _discoveryPort
                     }), ct);
@@ -280,6 +397,7 @@ internal sealed class RemoteServer : IDisposable
                     await SendAudioStateAsync(stream, writeLock, ct);
                     _ = Task.Run(() => SendPcSettingsAsync(stream, writeLock, ct), ct);
                     _ = Task.Run(() => SendBrightnessStateAsync(stream, writeLock, ct), ct);
+                    _ = Task.Run(() => SendApkUpdateStateAsync(stream, writeLock, ct, force: false, notifyIfNone: false), ct);
                 }
                 else
                 {
@@ -288,7 +406,7 @@ internal sealed class RemoteServer : IDisposable
                         type = "auth_required",
                         required = true,
                         nonce = authNonce,
-                        version = "1.8.1"
+                        version = "1.9.0"
                     }), ct);
                 }
 
@@ -565,7 +683,7 @@ internal sealed class RemoteServer : IDisposable
                         _ = SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
                         {
                             type = "auth_ok",
-                            version = "1.8.1",
+                            version = "1.9.0",
                             udpToken,
                             udpPort = _discoveryPort
                         }), ct);
@@ -573,6 +691,7 @@ internal sealed class RemoteServer : IDisposable
                         _ = SendAudioStateAsync(stream, writeLock, ct);
                         _ = Task.Run(() => SendPcSettingsAsync(stream, writeLock, ct), ct);
                         _ = Task.Run(() => SendBrightnessStateAsync(stream, writeLock, ct), ct);
+                        _ = Task.Run(() => SendApkUpdateStateAsync(stream, writeLock, ct, force: false, notifyIfNone: false), ct);
                     }
                     else
                     {
@@ -868,12 +987,38 @@ internal sealed class RemoteServer : IDisposable
                 case "get_system_status":
                     _ = Task.Run(() => SendSystemStatusAsync(stream, writeLock, ct), ct);
                     break;
+
+                case "check_apk_update":
+                    _ = Task.Run(() => SendApkUpdateStateAsync(stream, writeLock, ct, force: false, notifyIfNone: true), ct);
+                    break;
+
+                case "request_apk_download":
+                    _ = Task.Run(async () =>
+                    {
+                        var info = ApkUpdateHelper.FindLatestApk();
+                        if (info == null)
+                        {
+                            await SendWsTextAsync(stream, writeLock, "{\"type\":\"apk_update_none\"}", ct);
+                            return;
+                        }
+                        string dlToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+                        _apkDownloadTokens[dlToken] = (remoteIp, DateTime.UtcNow.AddMinutes(5));
+                        await SendWsTextAsync(stream, writeLock, JsonSerializer.Serialize(new
+                        {
+                            type = "apk_download_ready",
+                            path = $"/apk?token={dlToken}",
+                            size = info.Size,
+                            sha256 = info.Sha256,
+                            versionName = info.VersionName
+                        }), ct);
+                    }, ct);
+                    break;
             }
         }
         catch { /* ignore malformed JSON */ }
     }
 
-    private static async Task<string?> ReadHttpUpgradeKeyAsync(NetworkStream stream, CancellationToken ct)
+    private static async Task<HttpRequestHead?> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
     {
         var buffer = new byte[4096];
         int total = 0;
@@ -889,8 +1034,10 @@ internal sealed class RemoteServer : IDisposable
                 if (idx >= 0)
                 {
                     string[] lines = headerText[..idx].Split("\r\n");
-                    if (lines.Length == 0 || !lines[0].StartsWith("GET ", StringComparison.Ordinal))
-                        return null;
+                    if (lines.Length == 0) return null;
+
+                    string[] reqParts = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (reqParts.Length < 2 || reqParts[0] != "GET") return null;
 
                     string? wsKey = null;
                     for (int i = 1; i < lines.Length; i++)
@@ -907,7 +1054,7 @@ internal sealed class RemoteServer : IDisposable
                             wsKey = line.Split(':', 2)[1].Trim();
                         }
                     }
-                    return wsKey;
+                    return new HttpRequestHead(reqParts[0], reqParts[1], wsKey);
                 }
             }
         }
@@ -1010,6 +1157,7 @@ internal sealed class RemoteServer : IDisposable
     {
         _cts.Cancel();
         _ghelperWatcher?.Dispose();
+        _apkWatcher?.Dispose();
         _tcpListener?.Stop();
         _udpDiscovery?.Dispose();
         _smoother.Dispose();

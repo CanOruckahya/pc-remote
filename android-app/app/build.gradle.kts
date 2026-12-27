@@ -11,8 +11,8 @@ android {
         applicationId = "com.pcremote.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.8.1"
+        versionCode = 10
+        versionName = "1.9.0"
     }
 
     buildTypes {
@@ -41,4 +41,20 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+}
+
+val generateVersionAsset = tasks.register("generateVersionAsset") {
+    val vCode = android.defaultConfig.versionCode ?: 1
+    val vName = android.defaultConfig.versionName ?: "1.0.0"
+    val outFile = layout.projectDirectory.file("src/main/assets/app_version.json")
+    outputs.file(outFile)
+    doLast {
+        val f = outFile.asFile
+        f.parentFile.mkdirs()
+        f.writeText("""{"versionCode":$vCode,"versionName":"$vName"}""")
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(generateVersionAsset)
 }

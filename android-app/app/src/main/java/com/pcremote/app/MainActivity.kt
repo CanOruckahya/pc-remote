@@ -4,15 +4,18 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -33,6 +36,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -44,10 +48,12 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.Socket
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -140,6 +146,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var wolButtonsRow: View
     private lateinit var btnWolWake: Button
     private lateinit var btnWolEdit: Button
+    private lateinit var barUpdateAvailable: View
+    private lateinit var tvUpdateBanner: TextView
+    private lateinit var btnUpdateNow: Button
+    private lateinit var btnUpdateDismiss: Button
+    private lateinit var tvAppVersion: TextView
+    private lateinit var btnCheckUpdate: Button
     private lateinit var viewTouchpad: View
     private lateinit var viewScreen: View
     private lateinit var viewKeyboard: View
@@ -195,6 +207,14 @@ class MainActivity : AppCompatActivity() {
     private var wolAdapters: List<WolAdapter> = emptyList()
     private var isPadKeyboardOpen = false
     private var clearPadPreviewFn: (() -> Unit)? = null
+    private var pendingUpdateVersionName = ""
+    private var pendingUpdateVersionCode = 0
+    private var pendingUpdateSha256 = ""
+    private var pendingUpdateSize = 0L
+    private var lastPromptedUpdateKey = ""
+    private var manualUpdateCheckPending = false
+    @Volatile private var isDownloadingUpdate = false
+    private var pendingInstallFile: File? = null
     private var isPollingSystemStatus = false
     private val systemStatusPollRunnable = object : Runnable {
         override fun run() {
@@ -255,6 +275,12 @@ class MainActivity : AppCompatActivity() {
         wolButtonsRow = findViewById(R.id.wolButtonsRow)
         btnWolWake = findViewById(R.id.btnWolWake)
         btnWolEdit = findViewById(R.id.btnWolEdit)
+        barUpdateAvailable = findViewById(R.id.barUpdateAvailable)
+        tvUpdateBanner = findViewById(R.id.tvUpdateBanner)
+        btnUpdateNow = findViewById(R.id.btnUpdateNow)
+        btnUpdateDismiss = findViewById(R.id.btnUpdateDismiss)
+        tvAppVersion = findViewById(R.id.tvAppVersion)
+        btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
         statusDot = findViewById(R.id.statusDot)
         tvStatus = findViewById(R.id.tvStatus)
         touchpadView = findViewById(R.id.touchpadView)
@@ -321,6 +347,7 @@ class MainActivity : AppCompatActivity() {
         setupBrightness()
         setupSettings(savedSens, prefs)
         setupWol(prefs)
+        setupOtaUpdates()
         setupBackNavigation()
         startInputSender()
 
@@ -1322,6 +1349,208 @@ class MainActivity : AppCompatActivity() {
         updateTopWolVisibility()
     }
 
+    private fun getLocalVersionCode(): Long {
+        return try {
+            val pi = packageManager.getPackageInfo(packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pi.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pi.versionCode.toLong()
+            }
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    private fun getLocalVersionName(): String {
+        return try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
+        } catch (_: Exception) {
+            "1.0"
+        }
+    }
+
+    private fun setupOtaUpdates() {
+        tvAppVersion.text = "Mevcut sürüm: v${getLocalVersionName()}"
+        btnUpdateNow.setOnClickListener {
+            hapticTap(it)
+            requestApkDownload()
+        }
+        btnUpdateDismiss.setOnClickListener {
+            hapticTap(it)
+            barUpdateAvailable.visibility = View.GONE
+        }
+        btnCheckUpdate.setOnClickListener {
+            hapticTap(it)
+            if (!isConnected) {
+                Toast.makeText(this, "Önce PC'ye bağlanın", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            manualUpdateCheckPending = true
+            sendJson(JSONObject().put("type", "check_apk_update"))
+        }
+    }
+
+    private fun requestApkDownload() {
+        if (!isConnected) {
+            Toast.makeText(this, "Önce PC'ye bağlanın", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (isDownloadingUpdate) {
+            Toast.makeText(this, "Güncelleme indiriliyor...", Toast.LENGTH_SHORT).show()
+            return
+        }
+        sendJson(JSONObject().put("type", "request_apk_download"))
+    }
+
+    private fun handleApkUpdateAvailable(msg: JSONObject) {
+        val vCode = msg.optInt("versionCode", 0)
+        val vName = msg.optString("versionName", "").ifEmpty { vCode.toString() }
+        val size = msg.optLong("size", 0L)
+        val sha256 = msg.optString("sha256", "").lowercase()
+        val force = msg.optBoolean("force", false)
+        val isManual = manualUpdateCheckPending
+        manualUpdateCheckPending = false
+
+        val localCode = getLocalVersionCode()
+        val hasNewer = (vCode > 0 && vCode.toLong() > localCode) || force
+
+        runOnUiThread {
+            if (!hasNewer) {
+                if (isManual) {
+                    Toast.makeText(this, "Uygulama güncel (v${getLocalVersionName()})", Toast.LENGTH_SHORT).show()
+                }
+                return@runOnUiThread
+            }
+
+            pendingUpdateVersionCode = vCode
+            pendingUpdateVersionName = vName
+            pendingUpdateSize = size
+            pendingUpdateSha256 = sha256
+
+            val sizeKb = (size / 1024L).coerceAtLeast(1L)
+            tvUpdateBanner.text = "⬆ Yeni sürüm: v$vName ($sizeKb KB)"
+            barUpdateAvailable.visibility = View.VISIBLE
+
+            val updateKey = "$vCode:$sha256"
+            if (force || isManual || lastPromptedUpdateKey != updateKey) {
+                lastPromptedUpdateKey = updateKey
+                AlertDialog.Builder(this)
+                    .setTitle("Yeni Güncelleme Hazır")
+                    .setMessage("PC'de yeni PC Remote sürümü bulundu: v$vName ($sizeKb KB)\nYerel ağdan hemen indirip kurmak ister misiniz?")
+                    .setPositiveButton("İndir ve Kur") { _, _ -> requestApkDownload() }
+                    .setNegativeButton("Sonra", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun downloadAndInstallApk(path: String, expectedSha256: String, vName: String) {
+        val host = currentHost ?: return
+        val port = currentPort
+        if (isDownloadingUpdate) return
+        isDownloadingUpdate = true
+
+        runOnUiThread {
+            btnUpdateNow.isEnabled = false
+            tvUpdateBanner.text = "⬇ İndiriliyor: v$vName..."
+            barUpdateAvailable.visibility = View.VISIBLE
+            Toast.makeText(this, "Güncelleme indiriliyor (v$vName)...", Toast.LENGTH_SHORT).show()
+        }
+
+        thread(name = "ApkUpdater", isDaemon = true) {
+            var successFile: File? = null
+            var errorMsg = ""
+            try {
+                val resolved = InetAddress.getByName(host)
+                if (!isLocalInetAddress(resolved)) {
+                    throw SecurityException("Yalnızca yerel ağdan indirme yapılabilir")
+                }
+
+                val url = "http://$host:$port$path"
+                val req = Request.Builder().url(url).build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("HTTP ${resp.code}")
+                    }
+                    val body = resp.body ?: throw IllegalStateException("Boş yanıt")
+                    val dir = File(cacheDir, "updates").apply { mkdirs() }
+                    val outFile = File(dir, "PcRemote-update.apk")
+                    val digest = MessageDigest.getInstance("SHA-256")
+
+                    body.byteStream().use { input ->
+                        outFile.outputStream().use { output ->
+                            val buf = ByteArray(16384)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                output.write(buf, 0, n)
+                                digest.update(buf, 0, n)
+                            }
+                        }
+                    }
+
+                    val actualSha = digest.digest().joinToString("") { String.format("%02x", it.toInt() and 0xFF) }
+                    if (expectedSha256.isNotEmpty() && !actualSha.equals(expectedSha256, ignoreCase = true)) {
+                        outFile.delete()
+                        throw SecurityException("SHA-256 doğrulama başarısız")
+                    }
+                    successFile = outFile
+                }
+            } catch (ex: Exception) {
+                errorMsg = ex.message ?: "İndirme hatası"
+            } finally {
+                isDownloadingUpdate = false
+            }
+
+            runOnUiThread {
+                btnUpdateNow.isEnabled = true
+                val apkFile = successFile
+                if (apkFile != null) {
+                    tvUpdateBanner.text = "✓ İndirildi: v$vName"
+                    installDownloadedApk(apkFile)
+                } else {
+                    tvUpdateBanner.text = "⬆ Yeni sürüm: v$vName"
+                    Toast.makeText(this, "Güncelleme başarısız: $errorMsg", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun installDownloadedApk(apkFile: File) {
+        if (!apkFile.exists()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingInstallFile = apkFile
+            AlertDialog.Builder(this)
+                .setTitle("Kurulum İzni Gerekli")
+                .setMessage("Güncellemeyi kurmak için bu uygulamaya \"Bilinmeyen uygulamaları yükle\" izni verin. İzin verip döndüğünüzde kurulum otomatik açılır.")
+                .setPositiveButton("Ayarları Aç") { _, _ ->
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")
+                        )
+                        startActivity(intent)
+                    } catch (_: Exception) {}
+                }
+                .setNegativeButton("İptal", null)
+                .show()
+            return
+        }
+
+        try {
+            val contentUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(installIntent)
+        } catch (ex: Exception) {
+            Toast.makeText(this, "Kurulum açılamadı: ${ex.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun setupWol(prefs: android.content.SharedPreferences) {
         updateWolUi()
         btnWolToggle.setOnClickListener {
@@ -1976,6 +2205,25 @@ class MainActivity : AppCompatActivity() {
                             "system_status" -> {
                                 handleSystemStatus(msg)
                             }
+                            "apk_update_available" -> {
+                                handleApkUpdateAvailable(msg)
+                            }
+                            "apk_update_none" -> {
+                                if (manualUpdateCheckPending) {
+                                    manualUpdateCheckPending = false
+                                    runOnUiThread {
+                                        Toast.makeText(this@MainActivity, "PC'de güncelleme APK'sı bulunamadı", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                            "apk_download_ready" -> {
+                                val dlPath = msg.optString("path", "")
+                                val dlSha = msg.optString("sha256", "")
+                                val dlName = msg.optString("versionName", pendingUpdateVersionName)
+                                if (dlPath.startsWith("/apk?token=")) {
+                                    downloadAndInstallApk(dlPath, dlSha, dlName)
+                                }
+                            }
                         }
                     } catch (_: Exception) {}
                 }
@@ -2180,6 +2428,11 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
         if (currentTab == 3 && isConnected) {
             startSystemStatusPolling()
+        }
+        val waitingApk = pendingInstallFile
+        if (waitingApk != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && packageManager.canRequestPackageInstalls()) {
+            pendingInstallFile = null
+            installDownloadedApk(waitingApk)
         }
     }
 

@@ -15,7 +15,7 @@ Yerel Wi-Fi ağı üzerinden çalışan, ultra hafif **Windows System Tray** sun
   - **Güç & Oturum Menüsü**: Kilitle, Ekran Kapat, Uyku, Yeniden Başlat, Kapat ve iptal edilebilir zamanlı kapatma (`15–120 dk`).
 - **G-Helper Performans Modu**: ASUS cihazlarda kurulu G-Helper'ın aktif modunu (**Silent / Balanced / Turbo**) gösterir ve tek dokunuşla (`Ctrl+Shift+F5`) mod değiştirir.
 - **PC Açılınca Başlat & Wake-on-LAN**: Hem Windows sistem tepsisinden hem de Android Ayarlar sekmesinden senkronize açılıp kapatılabilen otomatik başlatma; ayrıca Ayarlar'da açılıp kapatılabilen, PC MAC/broadcast bilgisini otomatik algılayan (bağlantı yokken üst çubukta hızlı **⚡ Uyandır** butonu çıkaran) yerel ağ **Wake-on-LAN** desteği.
-- **Otomatik Keşif & PIN**: UDP üzerinden yerel ağdaki PC'yi otomatik bulur.
+- **Otomatik Keşif & LAN OTA Güncelleme (v1.9.0)**: UDP üzerinden yerel ağdaki PC'yi otomatik bulur. Masaüstüne veya `PcRemote.exe` yanına yeni `PcRemote.apk` konduğunda bağlı telefona otomatik güncelleme bildirimi düşer (sistem tepsisinden **"Telefona Güncelleme Gönder"** ile manuel de itilebilir); telefon SHA-256 doğrulamalı tek kullanımlık IP-bağlı token ile APK'yı indirip kurulumu başlatır.
 
 ## Güvenlik (v1.6.0)
 - **Yalnızca Yerel Ağ (LAN-Only)**: Hem PC sunucusu hem Android istemcisi yalnızca RFC1918 özel ağ (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), link-local (`169.254.0.0/16`, `fe80::/10`), ULA (`fc00::/7`) ve loopback (`127.0.0.1` / `::1`) bağlantıları kabul eder; dış ağ/internet isteklerini anında reddeder.
