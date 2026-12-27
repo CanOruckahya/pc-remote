@@ -12,6 +12,7 @@ internal static class AppLauncher
         ["spotify"] = "Spotify",
         ["browser"] = "Tarayıcı",
         ["youtube"] = "YouTube",
+        ["netflix"] = "Netflix",
         ["explorer"] = "Dosyalar",
         ["taskmgr"] = "Görev Yöneticisi",
         ["ghelper"] = "G-Helper",
@@ -59,15 +60,11 @@ internal static class AppLauncher
                     return (true, label);
 
                 case "ytmusic":
-                    string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                    string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                    StartIfExistsOrUri(
-                        [
-                            Path.Combine(localApp, "Programs", "youtube-music", "YouTube Music.exe"),
-                            Path.Combine(localApp, "youtube-music", "YouTube Music.exe"),
-                            Path.Combine(appData, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar", "YouTube Music.lnk")
-                        ],
-                        "https://music.youtube.com");
+                    LaunchYouTubeMusic();
+                    return (true, label);
+
+                case "netflix":
+                    OpenShellTarget("https://www.netflix.com");
                     return (true, label);
 
                 case "spotify":
@@ -118,6 +115,72 @@ internal static class AppLauncher
         }
 
         return (false, "");
+    }
+
+    private static void LaunchYouTubeMusic()
+    {
+        var procs = Process.GetProcessesByName("YouTube Music");
+        bool wasRunning = procs.Length > 0;
+        bool alreadyHasTrack = false;
+        foreach (var p in procs)
+        {
+            using (p)
+            {
+                try
+                {
+                    string wt = p.MainWindowTitle?.Trim() ?? "";
+                    if (wt.Length > 0 && !wt.Equals("YouTube Music", StringComparison.OrdinalIgnoreCase))
+                        alreadyHasTrack = true;
+                }
+                catch { /* ignore */ }
+            }
+        }
+
+        string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string[] candidates =
+        [
+            Path.Combine(localApp, "Programs", "youtube-music", "YouTube Music.exe"),
+            Path.Combine(localApp, "youtube-music", "YouTube Music.exe"),
+            Path.Combine(appData, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar", "YouTube Music.lnk")
+        ];
+
+        bool launchedDesktop = false;
+        foreach (string c in candidates)
+        {
+            if (!File.Exists(c)) continue;
+            try
+            {
+                OpenShellTarget(c);
+                launchedDesktop = true;
+                break;
+            }
+            catch { /* try next candidate / browser fallback */ }
+        }
+
+        bool usedBrowserFallback = false;
+        if (!launchedDesktop)
+        {
+            OpenShellTarget("https://music.youtube.com");
+            usedBrowserFallback = true;
+        }
+
+        if (!wasRunning || usedBrowserFallback)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(3200);
+                WinInput.SendKey("media_play_pause");
+            });
+        }
+        else if (!alreadyHasTrack)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(500);
+                WinInput.SendKey("media_play_pause");
+            });
+        }
     }
 
     private static bool LaunchGHelper()

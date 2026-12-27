@@ -1072,7 +1072,7 @@
                     <Button android:id="@+id/launchBrowser" android:layout_width="0dp" android:layout_height="54dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:minWidth="0dp" android:padding="2dp" android:text="🌐\nTarayıcı" android:textAllCaps="false" android:textColor="@color/text" android:textSize="11sp" />
 
                     <Button android:id="@+id/launchYoutube" android:layout_width="0dp" android:layout_height="54dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:minWidth="0dp" android:padding="2dp" android:text="▶\nYouTube" android:textAllCaps="false" android:textColor="@color/text" android:textSize="11sp" />
-                    <Button android:id="@+id/launchExplorer" android:layout_width="0dp" android:layout_height="54dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:minWidth="0dp" android:padding="2dp" android:text="📁\nDosyalar" android:textAllCaps="false" android:textColor="@color/text" android:textSize="11sp" />
+                    <Button android:id="@+id/launchNetflix" android:layout_width="0dp" android:layout_height="54dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:minWidth="0dp" android:padding="2dp" android:text="🎬\nNetflix" android:textAllCaps="false" android:textColor="@color/text" android:textSize="11sp" />
                     <Button android:id="@+id/launchTaskmgr" android:layout_width="0dp" android:layout_height="54dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:minWidth="0dp" android:padding="2dp" android:text="📊\nGörev Y." android:textAllCaps="false" android:textColor="@color/text" android:textSize="11sp" />
                     <Button android:id="@+id/launchGHelper" android:layout_width="0dp" android:layout_height="54dp" android:layout_columnWeight="1" android:background="@drawable/btn_bg" android:minWidth="0dp" android:padding="2dp" android:text="⚡\nG-Helper" android:textAllCaps="false" android:textColor="@color/text" android:textSize="11sp" />
 
@@ -1558,20 +1558,6 @@
             android:textStyle="bold" />
 
         <Button
-            android:id="@+id/tabScreen"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="4dp"
-            android:layout_weight="1"
-            android:background="@drawable/tab_inactive_bg"
-            android:minWidth="0dp"
-            android:paddingHorizontal="2dp"
-            android:text="Ekran"
-            android:textAllCaps="false"
-            android:textColor="@color/muted"
-            android:textSize="12sp" />
-
-        <Button
             android:id="@+id/tabKeyboard"
             android:layout_width="0dp"
             android:layout_height="46dp"
@@ -1595,6 +1581,20 @@
             android:minWidth="0dp"
             android:paddingHorizontal="2dp"
             android:text="Kontrol"
+            android:textAllCaps="false"
+            android:textColor="@color/muted"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/tabScreen"
+            android:layout_width="0dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/tab_inactive_bg"
+            android:minWidth="0dp"
+            android:paddingHorizontal="2dp"
+            android:text="Ekran"
             android:textAllCaps="false"
             android:textColor="@color/muted"
             android:textSize="12sp" />

@@ -1185,7 +1185,7 @@ class MainActivity : AppCompatActivity() {
             R.id.launchYtMusic to "ytmusic",
             R.id.launchBrowser to "browser",
             R.id.launchYoutube to "youtube",
-            R.id.launchExplorer to "explorer",
+            R.id.launchNetflix to "netflix",
             R.id.launchTaskmgr to "taskmgr",
             R.id.launchGHelper to "ghelper",
             R.id.macroDesktop to "show_desktop",

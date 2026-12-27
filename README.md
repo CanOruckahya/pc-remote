@@ -11,7 +11,7 @@ Yerel Wi-Fi ağı üzerinden çalışan, ultra hafif **Windows System Tray** sun
 - **Kontrol Merkezi — Canlı Durum, Medya, Hızlı Başlatıcı & Güç (v1.8.0)**:
   - **Canlı Sistem & Şu An Çalan**: Anlık `CPU`, `RAM`, pil yüzdesi ve Spotify/VLC/tarayıcı üzerinde çalan medya başlığını yalnızca `Kontrol` sekmesi açıkken gösterir (boşta %0 CPU).
   - **Medya Kontrolü**: Oynat/Duraklat, Önceki/Sonraki, Sessiz, Ses +/- (telefonun fiziksel ses tuşları da desteklenir).
-  - **Hızlı Başlatıcı (Mini Stream Deck)**: Steam, Discord, YouTube Music, Tarayıcı, YouTube, Dosyalar, Görev Yöneticisi, G-Helper ve pencere makroları (`Win+D`, `Win+Shift+S`, Monitör Değiştir, `Alt+F4`).
+  - **Hızlı Başlatıcı (Mini Stream Deck)**: Steam, Discord, YouTube Music (açılamazsa tarayıcıda açıp son çalandan devam eder), Tarayıcı, YouTube, Netflix, Görev Yöneticisi, G-Helper ve pencere makroları (`Win+D`, `Win+Shift+S`, Monitör Değiştir, `Alt+F4`).
   - **Güç & Oturum Menüsü**: Kilitle, Ekran Kapat, Uyku, Yeniden Başlat, Kapat ve iptal edilebilir zamanlı kapatma (`15–120 dk`).
 - **G-Helper Performans Modu**: ASUS cihazlarda kurulu G-Helper'ın aktif modunu (**Silent / Balanced / Turbo**) gösterir ve tek dokunuşla (`Ctrl+Shift+F5`) mod değiştirir.
 - **PC Açılınca Başlat & Wake-on-LAN**: Hem Windows sistem tepsisinden hem de Android Ayarlar sekmesinden senkronize açılıp kapatılabilen otomatik başlatma; ayrıca Ayarlar'da açılıp kapatılabilen, PC MAC/broadcast bilgisini otomatik algılayan (bağlantı yokken üst çubukta hızlı **⚡ Uyandır** butonu çıkaran) yerel ağ **Wake-on-LAN** desteği.
