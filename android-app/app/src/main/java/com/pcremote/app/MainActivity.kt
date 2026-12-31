@@ -102,11 +102,19 @@ class MainActivity : AppCompatActivity() {
 
     private val client = OkHttpClient.Builder()
         .socketFactory(NoDelaySocketFactory())
+        .connectTimeout(4, TimeUnit.SECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
 
-    private var webSocket: WebSocket? = null
-    private var isConnected = false
+    @Volatile private var webSocket: WebSocket? = null
+    @Volatile private var isConnected = false
+    @Volatile private var isConnecting = false
+    @Volatile private var isForeground = false
+    @Volatile private var activeConnectionGen = 0L
+    @Volatile private var authLockedUntilMs = 0L
+    @Volatile private var awaitingPinInput = false
+    private var consecutiveConnectFailures = 0
+    private val autoReconnectRunnable = Runnable { attemptAutoReconnect() }
     private var currentHost: String? = null
     private var currentPort: Int = 8765
     private var savedPin: String? = null
@@ -2272,14 +2280,57 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun attemptAutoReconnect() {
+        if (!isForeground || isConnected || isConnecting || awaitingPinInput) return
+        if (System.currentTimeMillis() < authLockedUntilMs) return
+        val host = currentHost
+        if (!host.isNullOrEmpty()) {
+            connect(host, currentPort)
+        } else {
+            discoverAndAutoConnect()
+        }
+    }
+
+    private fun scheduleForegroundReconnect(failedHost: String) {
+        if (!isForeground || isConnected || isConnecting || awaitingPinInput) return
+        if (System.currentTimeMillis() < authLockedUntilMs) return
+        consecutiveConnectFailures++
+        if (consecutiveConnectFailures > 3) return
+
+        val delayMs = consecutiveConnectFailures * 2000L
+        mainHandler.removeCallbacks(autoReconnectRunnable)
+        if (consecutiveConnectFailures >= 2) {
+            mainHandler.postDelayed({
+                if (!isForeground || isConnected || isConnecting || awaitingPinInput) return@postDelayed
+                if (System.currentTimeMillis() < authLockedUntilMs) return@postDelayed
+                discoverDevices { devices ->
+                    if (!isForeground || isConnected || isConnecting || awaitingPinInput) return@discoverDevices
+                    if (devices.size == 1) {
+                        connect(devices[0].second, devices[0].third)
+                    } else if (failedHost.isNotEmpty()) {
+                        connect(failedHost, currentPort)
+                    }
+                }
+            }, delayMs)
+        } else {
+            mainHandler.postDelayed(autoReconnectRunnable, delayMs)
+        }
+    }
+
     private fun connect(host: String, port: Int) {
+        mainHandler.removeCallbacks(autoReconnectRunnable)
+        val gen = ++activeConnectionGen
+        isConnecting = true
+        awaitingPinInput = false
         udpReady = false
         serverSupportsV12 = false
         currentAuthNonce = ""
-        webSocket?.close(1000, "reconnect")
+        val prevWs = webSocket
+        webSocket = null
+        prevWs?.close(1000, "reconnect")
         currentHost = host
         currentPort = port
-        setStatus(false, "Baglaniyor: $host...")
+        setStatus(false, "Bağlanıyor: $host...")
 
         thread(name = "LanCheckConnect", isDaemon = true) {
             val isLocal = try {
@@ -2288,12 +2339,15 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 false
             }
+            if (gen != activeConnectionGen) return@thread
             if (!isLocal) {
+                isConnecting = false
                 runOnUiThread {
-                    setStatus(false, "Engellendi: Sadece yerel ag (LAN)")
+                    if (gen != activeConnectionGen) return@runOnUiThread
+                    setStatus(false, "Engellendi: Sadece yerel ağ (LAN)")
                     AlertDialog.Builder(this)
-                        .setTitle("Yerel Ag Zorunlu")
-                        .setMessage("PC Remote yalnizca yerel ag (LAN) adreslerine baglanir.\n($host engellendi)")
+                        .setTitle("Yerel Ağ Zorunlu")
+                        .setMessage("PC Remote yalnızca yerel ağ (LAN) adreslerine bağlanır.\n($host engellendi)")
                         .setPositiveButton("Tamam", null)
                         .show()
                 }
@@ -2301,14 +2355,16 @@ class MainActivity : AppCompatActivity() {
             }
 
             val req = Request.Builder().url("ws://$host:$port/ws").build()
-            webSocket = client.newWebSocket(req, object : WebSocketListener() {
+            val newWs = client.newWebSocket(req, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (gen != activeConnectionGen) return
                     getSharedPreferences("pc_remote", Context.MODE_PRIVATE).edit()
                         .putString("host", host).putInt("port", port).apply()
-                    setStatus(false, "Dogrulaniyor: $host...")
+                    setStatus(false, "Doğrulanıyor: $host...")
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (gen != activeConnectionGen) return
                     try {
                         val msg = JSONObject(text)
                         when (msg.optString("type")) {
@@ -2319,10 +2375,15 @@ class MainActivity : AppCompatActivity() {
                                     if (!pin.isNullOrEmpty()) {
                                         sendAuth(pin)
                                     } else {
+                                        isConnecting = false
+                                        awaitingPinInput = true
                                         runOnUiThread { showPinDialog(false, null) }
                                     }
                                 } else {
-                                    setStatus(true, "Bagli: $host")
+                                    isConnecting = false
+                                    consecutiveConnectFailures = 0
+                                    mainHandler.removeCallbacks(autoReconnectRunnable)
+                                    setStatus(true, "Bağlı: $host")
                                     sendJson(
                                         JSONObject()
                                             .put("type", "hello")
@@ -2340,6 +2401,9 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                             "auth_ok" -> {
+                                isConnecting = false
+                                consecutiveConnectFailures = 0
+                                mainHandler.removeCallbacks(autoReconnectRunnable)
                                 setStatus(true, "Bağlı: $host")
                                 serverSupportsV12 = msg.optString("version", "").isNotEmpty()
                                 if (currentTab == 3) {
@@ -2355,6 +2419,8 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                             "auth_fail" -> {
+                                isConnecting = false
+                                awaitingPinInput = true
                                 val nextNonce = msg.optString("nonce", "")
                                 if (nextNonce.isNotEmpty()) currentAuthNonce = nextNonce
                                 val remaining = msg.optInt("remaining", -1)
@@ -2362,19 +2428,21 @@ class MainActivity : AppCompatActivity() {
                                 getSharedPreferences("pc_remote", Context.MODE_PRIVATE).edit()
                                     .remove("pin").apply()
                                 val hintMsg = if (remaining > 0) {
-                                    "Hatali PIN! Kalan deneme: $remaining"
+                                    "Hatalı PIN! Kalan deneme: $remaining"
                                 } else {
-                                    "Hatali PIN! Tekrar girin"
+                                    "Hatalı PIN! Tekrar girin"
                                 }
                                 runOnUiThread { showPinDialog(true, hintMsg) }
                             }
                             "auth_locked" -> {
+                                isConnecting = false
                                 val secs = msg.optInt("seconds", 60)
+                                authLockedUntilMs = System.currentTimeMillis() + secs * 1000L
                                 setStatus(false, "Kilitli: $secs sn bekleyin")
                                 runOnUiThread {
                                     AlertDialog.Builder(this@MainActivity)
-                                        .setTitle("Guvenlik Kilidi")
-                                        .setMessage("Cok fazla hatali PIN denemesi. $secs saniye sonra tekrar deneyin.")
+                                        .setTitle("Güvenlik Kilidi")
+                                        .setMessage("Çok fazla hatalı PIN denemesi. $secs saniye sonra tekrar deneyin.")
                                         .setPositiveButton("Tamam", null)
                                         .show()
                                 }
@@ -2530,6 +2598,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    if (gen != activeConnectionGen) return
                     if (!isScreenStreaming || bytes.size <= 5 || bytes[0] != 0x10.toByte()) return
                     if (!decodingFrame.compareAndSet(false, true)) return
                     decodeExecutor.execute {
@@ -2560,6 +2629,9 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (gen != activeConnectionGen) return
+                    this@MainActivity.webSocket = null
+                    isConnecting = false
                     udpReady = false
                     serverSupportsV12 = false
                     runOnUiThread {
@@ -2567,9 +2639,13 @@ class MainActivity : AppCompatActivity() {
                         stopScreenStream()
                     }
                     setStatus(false, "Bağlantı koptu (Dokun)")
+                    mainHandler.post { scheduleForegroundReconnect(host) }
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (gen != activeConnectionGen) return
+                    this@MainActivity.webSocket = null
+                    isConnecting = false
                     udpReady = false
                     serverSupportsV12 = false
                     runOnUiThread {
@@ -2577,26 +2653,36 @@ class MainActivity : AppCompatActivity() {
                         stopScreenStream()
                     }
                     setStatus(false, "Bağlanamadı (Dokun)")
+                    mainHandler.post { scheduleForegroundReconnect(host) }
                 }
             })
+            if (gen == activeConnectionGen) {
+                webSocket = newWs
+            } else {
+                newWs.close(1000, "stale")
+            }
         }
     }
 
     private fun showPinDialog(wrong: Boolean, message: String? = null) {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            hint = message ?: if (wrong) "Hatali PIN! Tekrar girin" else "PIN kodunu girin"
+            hint = message ?: if (wrong) "Hatalı PIN! Tekrar girin" else "PIN kodunu girin"
         }
         AlertDialog.Builder(this)
             .setTitle("PIN Gerekli")
             .setView(input)
-            .setPositiveButton("Baglan") { _, _ ->
+            .setPositiveButton("Bağlan") { _, _ ->
+                awaitingPinInput = false
+                isConnecting = true
                 val pin = input.text.toString().trim()
                 savedPin = pin
                 getSharedPreferences("pc_remote", Context.MODE_PRIVATE).edit().putString("pin", pin).apply()
                 sendAuth(pin)
             }
-            .setNegativeButton("Iptal", null)
+            .setNegativeButton("İptal") { _, _ ->
+                awaitingPinInput = false
+            }
             .show()
     }
 
@@ -2712,6 +2798,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        isForeground = true
         try {
             if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -2727,8 +2814,18 @@ class MainActivity : AppCompatActivity() {
             }
             if (wifiLock?.isHeld == false) wifiLock?.acquire()
         } catch (_: Exception) {}
-        if (currentTab == 3 && isConnected) {
-            startSystemStatusPolling()
+        if (!isConnected && !isConnecting) {
+            consecutiveConnectFailures = 0
+            attemptAutoReconnect()
+        } else if (isConnected) {
+            val alive = webSocket?.send(JSONObject().put("type", "get_audio").toString()) == true
+            if (!alive) {
+                isConnected = false
+                consecutiveConnectFailures = 0
+                attemptAutoReconnect()
+            } else if (currentTab == 3) {
+                startSystemStatusPolling()
+            }
         }
         val waitingApk = pendingInstallFile
         if (waitingApk != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && packageManager.canRequestPackageInstalls()) {
@@ -2739,6 +2836,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        isForeground = false
+        mainHandler.removeCallbacks(autoReconnectRunnable)
         stopSystemStatusPolling()
         stopScreenStream()
         try {
@@ -2748,6 +2847,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        isForeground = false
+        mainHandler.removeCallbacks(autoReconnectRunnable)
         stopSystemStatusPolling()
         senderRunning = false
         udpReady = false
